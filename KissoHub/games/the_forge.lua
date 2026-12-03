@@ -1,5 +1,7 @@
 -- =================================================================
---   KissoHub v1.9.10  (Rayfield Gen2 UI)
+--   KissoHub v1.9.12  (Rayfield Gen2 UI)
+--   v1.9.12: rare races selected by default in Auto Reroll Race
+--   v1.9.11: race list updated (Human, Dwarf, Dragon added)
 --   v1.9.10: Diagonal Angle slider back
 --   v1.9.9: Anti AFK (Misc tab)
 --   v1.9.8: settings cleanup. Position modes = Diagonal / Behind (+ Lock Behind),
@@ -112,7 +114,7 @@ local State = {
     AutoRetry = false, AutoRetryOnlyOnWin = false, AutoRetryDelay = 1.5, AutoRetryMaxAttempts = 3,
     AutoSell = false, SellMode = "Sell Selected", SellOresArray = {}, SellKeep = 0,
     SellInterval = 120, SellGoToMerchant = true,
-    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Kitsune"}, RerollDelay = 0.5,
+    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon"}, RerollDelay = 0.5,
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
 }
@@ -161,6 +163,10 @@ local function LoadConfig()
             State.SkipRockOreMap = State.SkipRockOreMap or {}
             State.OreESP = State.OreESP or false
             State.RerollRacesArray = State.RerollRacesArray or {}
+            if not data.RerollDefaultsV2 then   -- old config: apply the new default selection once
+                State.RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon"}
+            end
+            State.RerollDefaultsV2 = true
             if State.TargetMobsArray then
                 table.clear(State.TargetMobs)
                 for _, n in ipairs(State.TargetMobsArray) do State.TargetMobs[n] = true end
@@ -198,10 +204,10 @@ local ShieldPumpkin = nil  -- BossShieldPumpkin currently being broken
 local MineHoldRock, MineHoldCF = nil, nil  -- float-mining hover spot
 local MinePlatform = nil                   -- invisible part used by Float Method = "Platform"
 local RR = { On = false }          -- Auto Reroll Race
-RR.List = {
-    "Angel", "Archangel", "Demon", "Developer", "Dragonborn",
-    "Dryad", "Elf", "Fairy", "Fallen Angel", "Felynx", "Goblin", "Golem",
-    "Imp", "Kitsune", "Minotaur", "Orc", "Orc Lord", "Shadow",
+RR.List = {   -- from ReplicatedStorage Races + the Race Chances panel
+    "Angel", "Archangel", "Demon", "Developer", "Dragon", "Dragonborn",
+    "Dryad", "Dwarf", "Elf", "Fairy", "Fallen Angel", "Felynx", "Goblin", "Golem",
+    "Human", "Imp", "Kitsune", "Minotaur", "Orc", "Orc Lord", "Shadow",
     "Undead", "Vampire", "Zombie",
 }
 local PE = { Items = {} }         -- Player ESP
@@ -1381,7 +1387,7 @@ local UI = {}
 
 Window = Rayfield:CreateWindow({
     name = "KissoHub",
-    subtitle = "v1.9.10  |  The Forge",
+    subtitle = "v1.9.12  |  The Forge",
     sidebarLayout = true,
     theme = "cobalt",
 })
@@ -1753,7 +1759,7 @@ RerollTab:CreateSection({ name = "Reroll" })
 RR.Toggle = AddToggle(RerollTab, "Auto Reroll", false, function(v)
     RR.On = v
     if v then RR.Start() end
-end, "Rerolls until you get one of the target races, then stops.")
+end, "Rerolls until you get one of the target races, then stops. Rarest: Kitsune / Archangel 0.1%, Angel / Demon / Orc Lord / Dryad 0.25%.")
 AddDropdown(RerollTab, "Target Race(s)", MergeOptions(RR.List, State.RerollRacesArray), State.RerollRacesArray, true, function(sel)
     State.RerollRacesArray = sel
     SaveConfig()
