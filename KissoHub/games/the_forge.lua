@@ -1,5 +1,6 @@
 -- =================================================================
---   KissoHub v1.9.12  (Rayfield Gen2 UI)
+--   KissoHub v1.9.13  (Rayfield Gen2 UI)
+--   v1.9.13: Fallen Angel added to the default reroll targets
 --   v1.9.12: rare races selected by default in Auto Reroll Race
 --   v1.9.11: race list updated (Human, Dwarf, Dragon added)
 --   v1.9.10: Diagonal Angle slider back
@@ -113,8 +114,8 @@ local State = {
     OreESP = false, OreESPColor = Color3.fromRGB(255, 200, 80),
     AutoRetry = false, AutoRetryOnlyOnWin = false, AutoRetryDelay = 1.5, AutoRetryMaxAttempts = 3,
     AutoSell = false, SellMode = "Sell Selected", SellOresArray = {}, SellKeep = 0,
-    SellInterval = 120, SellGoToMerchant = true,
-    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon"}, RerollDelay = 0.5,
+    SellInterval = 120, SellGoToMerchant = true, SellMovement = "Tween", SellOneSession = true,
+    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}, RerollDelay = 0.5,
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
 }
@@ -163,10 +164,10 @@ local function LoadConfig()
             State.SkipRockOreMap = State.SkipRockOreMap or {}
             State.OreESP = State.OreESP or false
             State.RerollRacesArray = State.RerollRacesArray or {}
-            if not data.RerollDefaultsV2 then   -- old config: apply the new default selection once
-                State.RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon"}
+            if not data.RerollDefaultsV3 then   -- old config: apply the new default selection once
+                State.RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}
             end
-            State.RerollDefaultsV2 = true
+            State.RerollDefaultsV3 = true
             if State.TargetMobsArray then
                 table.clear(State.TargetMobs)
                 for _, n in ipairs(State.TargetMobsArray) do State.TargetMobs[n] = true end
@@ -212,7 +213,7 @@ RR.List = {   -- from ReplicatedStorage Races + the Race Chances panel
 }
 local PE = { Items = {} }         -- Player ESP
 local AFK = { LastKick = 0 }     -- Anti AFK
-local Sell = { Busy = false, Replica = nil, LastScan = 0, LastSell = 0 }  -- Auto Sell (fields filled later)
+local Sell = { Busy = false, Replica = nil, LastScan = 0, LastSell = 0, SessionOpened = false, HookInstalled = false }  -- Auto Sell (fields filled later)
 local function IsEscaping() return EscapeMode or DodgeActive end
 local escapeAnchor = nil
 local lastSafePosition = Vector3.new(0, 50, 0)
@@ -1387,7 +1388,7 @@ local UI = {}
 
 Window = Rayfield:CreateWindow({
     name = "KissoHub",
-    subtitle = "v1.9.12  |  The Forge",
+    subtitle = "v1.9.13  |  The Forge",
     sidebarLayout = true,
     theme = "cobalt",
 })
@@ -1738,12 +1739,25 @@ AddSlider(SellTab, "Keep Amount", 0, 100, State.SellKeep, function(v)
 end, " each", 1)
 AddSlider(SellTab, "Sell Interval", 10, 900, State.SellInterval, function(v)
     State.SellInterval = v
+    Sell.LastSell = 0
     SaveConfig()
 end, " s", 5)
 AddToggle(SellTab, "Go To Merchant", State.SellGoToMerchant, function(v)
     State.SellGoToMerchant = v
     SaveConfig()
-end, "Teleport next to Greedy Cey to sell, then back to where you were.")
+end, "Move to Greedy Cey to open the sell dialogue, then return.")
+AddDropdown(SellTab, "Sell Movement", {"Tween", "Teleport", "None (Remote Only)"}, State.SellMovement, false, function(o)
+    State.SellMovement = o[1] or "Tween"
+    SaveConfig()
+end, "Tween uses Fly Speed (Auto Attack tab).")
+AddToggle(SellTab, "One-Time NPC Session", State.SellOneSession, function(v)
+    State.SellOneSession = v
+    SaveConfig()
+end, "Opens Greedy Cey dialogue once, then sells remotely without going back to the NPC.")
+AddButton(SellTab, "Reset NPC Session", function()
+    Sell.SessionOpened = false
+    pcall(function() Window:Notify({ title = "Auto Sell", content = "NPC session reset. Next sell will re-open dialogue.", duration = 3 }) end)
+end)
 AddButton(SellTab, "Sell Now", function() Sell.Run(true) end)
 AddButton(SellTab, "Print Inventory Ores", function()
     local ores = Sell.GetOres()
@@ -2482,6 +2496,35 @@ function Sell.KnitRF(service, name)
     return ok and r or nil
 end
 
+function Sell.KnitRE(service, name)
+    local ok, r = pcall(function()
+        return ReplicatedStorage.Shared.Packages.Knit.Services[service].RE[name]
+    end)
+    return ok and r or nil
+end
+
+-- Blocks DialogueHandler from sending DialogueEvent:FireServer("Closed") when walking >18 studs away
+function Sell.InstallSessionHook()
+    if Sell.HookInstalled then return end
+    if not hookmetamethod or not getnamecallmethod then return end
+    local dlgEvent = Sell.KnitRE("DialogueService", "DialogueEvent")
+    if not dlgEvent then return end
+    Sell.HookInstalled = true
+    pcall(function()
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+            if Alive and State.SellOneSession and Sell.SessionOpened
+                and rawequal(self, dlgEvent) and getnamecallmethod() == "FireServer" then
+                local arg1 = ...
+                if arg1 ~= "Opened" then
+                    return nil
+                end
+            end
+            return oldNamecall(self, ...)
+        end)
+    end)
+end
+
 -- the ReplicaClient replica tagged with our UserId that holds Data.Inventory
 function Sell.FindReplica()
     local r = Sell.Replica
@@ -2529,6 +2572,31 @@ function Sell.BuildBasket()
     return any and basket or nil
 end
 
+function Sell.TweenTo(hrp, hum, targetCF)
+    if not hrp or not hrp.Parent then return end
+    SetNoclip(true)
+    DisableRagdoll()
+    hrp.Anchored = true
+    local dist = (hrp.Position - targetCF.Position).Magnitude
+    if dist < 2 then
+        hrp.CFrame = targetCF
+        return
+    end
+    local duration = dist / math.max(10, State.FlySpeed * 2)
+    CancelActiveTween()
+    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = targetCF})
+    ActiveTween = tween
+    tween:Play()
+    local startTime = os.clock()
+    while os.clock() - startTime < duration + 0.5 do
+        if tween.PlaybackState == Enum.PlaybackState.Completed then break end
+        if not hrp.Parent or (hum and hum.Health <= 0) or not Alive then break end
+        task.wait(0.05)
+    end
+    pcall(function() tween:Cancel() end)
+    if ActiveTween == tween then ActiveTween = nil end
+end
+
 function Sell.Run(manual)
     if Sell.Busy then return end
     local basket = Sell.BuildBasket()
@@ -2543,32 +2611,50 @@ function Sell.Run(manual)
     local merchant = prox and prox:FindFirstChild("Greedy Cey")
     local runCmd = Sell.KnitRF("DialogueService", "RunCommand")
     local forceDlg = Sell.KnitRF("ProximityService", "ForceDialogue")
-    if not merchant or not runCmd then
+    if not runCmd or (not merchant and (not State.SellOneSession or not Sell.SessionOpened)) then
         if manual then warn("[KissoHub] Auto Sell: Greedy Cey / RunCommand not found in this server") end
         return
     end
     Sell.Busy = true
-    Sell.LastSell = os.clock()
+    Sell.LastSell = tick()
     task.spawn(function()
-        local _, hrp = GetChar()
+        local _, hrp, hum = GetChar()
         local saved, savedAnchored
+        local needSession = (not State.SellOneSession) or (not Sell.SessionOpened)
+        local shouldMove = State.SellGoToMerchant and (State.SellMovement ~= "None (Remote Only)") and needSession and merchant ~= nil
         local ok, err = pcall(function()
-            -- let a running mining glide finish first
-            local t0 = os.clock()
-            while Gliding and os.clock() - t0 < 5 do task.wait(0.1) end
-            CancelActiveTween()
-            if State.SellGoToMerchant and hrp then
+            if shouldMove and hrp then
+                -- let a running mining glide finish first
+                local t0 = os.clock()
+                while Gliding and os.clock() - t0 < 5 do task.wait(0.1) end
+                CancelActiveTween()
                 saved, savedAnchored = hrp.CFrame, hrp.Anchored
                 local mcf = merchant:GetPivot()
                 local spot = mcf.Position + mcf.LookVector * 5        -- stand in front of the NPC (dialogue range 18)
-                hrp.Anchored = true
-                hrp.CFrame = CFrame.lookAt(spot, Vector3.new(mcf.Position.X, spot.Y, mcf.Position.Z))
+                local targetCF = CFrame.lookAt(spot, Vector3.new(mcf.Position.X, spot.Y, mcf.Position.Z))
+                if State.SellMovement == "Tween" then
+                    Sell.TweenTo(hrp, hum, targetCF)
+                else
+                    hrp.Anchored = true
+                    hrp.CFrame = targetCF
+                end
                 task.wait(0.4)
             end
-            -- open the sell dialogue like the game does, then confirm the basket
-            if forceDlg then pcall(function() forceDlg:InvokeServer(merchant, "SellConfirmMisc") end) end
-            task.wait(0.3)
-            runCmd:InvokeServer("SellConfirm", { Basket = basket })
+            if State.SellOneSession then Sell.InstallSessionHook() end
+            -- open the sell dialogue like the game does (or only once if One-Time NPC Session is enabled)
+            if needSession and forceDlg and merchant then
+                local dlgOk = pcall(function() forceDlg:InvokeServer(merchant, "SellConfirmMisc") end)
+                if dlgOk then Sell.SessionOpened = true end
+                task.wait(0.3)
+                -- hide DialogueUI so walking away doesn't leave the UI stuck on screen
+                local pg = LocalPlayer:FindFirstChild("PlayerGui")
+                local dui = pg and pg:FindFirstChild("DialogueUI")
+                if dui and State.SellOneSession then pcall(function() dui.Enabled = false end) end
+            end
+            local res = runCmd:InvokeServer("SellConfirm", { Basket = basket })
+            if res == false and State.SellOneSession and not needSession then
+                Sell.SessionOpened = false
+            end
             task.wait(0.3)
         end)
         -- the dialogue adds Status.DisableBackpack; drop it so tools still equip
@@ -2576,13 +2662,23 @@ function Sell.Run(manual)
         local status = char and char:FindFirstChild("Status")
         local db = status and status:FindFirstChild("DisableBackpack")
         if db then pcall(function() db:Destroy() end) end
-        if saved and hrp and hrp.Parent then
-            hrp.CFrame = saved
-            hrp.Anchored = savedAnchored
-            hrp.AssemblyLinearVelocity = Vector3.zero
-        end
+        pcall(function()
+            if saved and hrp and hrp.Parent then
+                if State.SellMovement == "Tween" then
+                    Sell.TweenTo(hrp, hum, saved)
+                else
+                    hrp.CFrame = saved
+                end
+                hrp.Anchored = savedAnchored
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                RestoreMovementState()
+            end
+        end)
         Sell.Busy = false
-        if not ok then warn("[KissoHub] Auto Sell error: " .. tostring(err)) end
+        if not ok then
+            Sell.SessionOpened = false
+            warn("[KissoHub] Auto Sell error: " .. tostring(err))
+        end
         local n = 0
         for _ in pairs(basket) do n += 1 end
         pcall(function() Window:Notify({ title = "Auto Sell", content = ("Sold %d ore type(s)."):format(n), duration = 3 }) end)
@@ -2592,10 +2688,18 @@ end
 task.spawn(function()
     while Alive do
         task.wait(1)
-        if State.AutoSell and not Sell.Busy
-            and os.clock() - Sell.LastSell >= math.max(10, tonumber(State.SellInterval) or 120) then
-            Sell.LastSell = os.clock()      -- also throttles retries when there's nothing to sell
-            pcall(Sell.Run, false)
+        if State.AutoSell and not Sell.Busy then
+            local interval = math.max(10, tonumber(State.SellInterval) or 120)
+            if tick() - Sell.LastSell >= interval then
+                if Sell.BuildBasket() then
+                    Sell.LastSell = tick()
+                    local ok, err = pcall(Sell.Run, false)
+                    if not ok then warn("[KissoHub] Auto Sell loop error:", err) end
+                else
+                    -- nothing to sell yet; check again in 3s instead of waiting a full SellInterval
+                    Sell.LastSell = tick() - interval + 3
+                end
+            end
         end
     end
 end)
