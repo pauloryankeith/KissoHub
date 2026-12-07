@@ -1,5 +1,6 @@
 -- =================================================================
 --   KissoHub v1.9.13  (Rayfield Gen2 UI)
+-- =================================================================
 
 local Players            = game:GetService("Players")
 local RunService         = game:GetService("RunService")
@@ -2957,10 +2958,6 @@ function Sell.Run(manual)
                 local dlgOk = pcall(function() forceDlg:InvokeServer(merchant, "SellConfirmMisc") end)
                 if dlgOk then Sell.SessionOpened = true end
                 task.wait(0.3)
-                -- hide DialogueUI so walking away doesn't leave the UI stuck on screen
-                local pg = LocalPlayer:FindFirstChild("PlayerGui")
-                local dui = pg and pg:FindFirstChild("DialogueUI")
-                if dui and State.SellOneSession then pcall(function() dui.Enabled = false end) end
             end
             local res = runCmd:InvokeServer("SellConfirm", { Basket = basket })
             if res == false and State.SellOneSession and not needSession then
