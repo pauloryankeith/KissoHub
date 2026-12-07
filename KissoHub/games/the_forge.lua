@@ -1,28 +1,5 @@
 -- =================================================================
 --   KissoHub v1.9.13  (Rayfield Gen2 UI)
---   v1.9.13: Fallen Angel added to the default reroll targets
---   v1.9.12: rare races selected by default in Auto Reroll Race
---   v1.9.11: race list updated (Human, Dwarf, Dragon added)
---   v1.9.10: Diagonal Angle slider back
---   v1.9.9: Anti AFK (Misc tab)
---   v1.9.8: settings cleanup. Position modes = Diagonal / Behind (+ Lock Behind),
---           Pathfinding / Nearby Attack / Above / Below / Orbit removed, Float uses a
---           platform only, Fly Speed also drives mining glide, new Player ESP,
---           new Auto Reroll Race tab, mining settings renamed
---   v1.9.7: Auto Sell tab (Greedy Cey: ForceDialogue + RunCommand "SellConfirm")
---   v1.9.6: Raid Auto Retry uses RaidService.RF.Vote:InvokeServer("Retry");
---           Max Retry Attempts now actually used
---   v1.9.5: "Behind" position mode (always stays at the enemy's back);
---           Eclipse Boss is hardcoded to use Behind
---   v1.9.4: Auto Dodge Boss Skills (Moon / Sun / Eclipse Boss, reads their
---           playing animations) + Auto Break Boss Shield (pickaxe the
---           BossShieldPumpkins while the boss's ShieldActive is on)
---   v1.9.3: Follow Teammate (follows a selected player while Auto Attack
---           has no mob to fight; works with Fly and Tween)
---   v1.9.2: Auto Attack / Auto Mine swing fixed (remote gets tool NAME,
---           tool is equipped from backpack, tool:Activate() always runs,
---           v1.7.4 attack reach restored)
--- =================================================================
 
 local Players            = game:GetService("Players")
 local RunService         = game:GetService("RunService")
@@ -1437,7 +1414,7 @@ do
     end })
 end
 
-UI.Bag = { Items = {}, Left = nil, Right = nil, LeftCount = 0, RightCount = 0, TotalStat = nil, TypesStat = nil }
+UI.Bag = { Items = {}, Left = nil, Right = nil, LeftCount = 0, RightCount = 0, TotalStat = nil, TypesStat = nil, Syncing = false }
 UI.Bag.Icons = {
     ["Amethyst"] = "94853382794620",
     ["Galaxite"] = "133799735725198",
@@ -1619,12 +1596,15 @@ function UI.Bag.DestroyStat(entry)
             pcall(function() obj:Destroy() end)
         elseif type(obj.Remove) == "function" then
             pcall(function() obj:Remove() end)
-        elseif typeof(obj) == "table" then
-            for _, k in ipairs({"Instance", "Frame", "Object", "Container"}) do
-                if typeof(obj[k]) == "Instance" then
-                    pcall(function() obj[k]:Destroy() end)
+        end
+        if type(obj) == "table" then
+            for _, v in pairs(obj) do
+                if typeof(v) == "Instance" and v.Parent then
+                    pcall(function() v:Destroy() end)
                 end
             end
+        elseif typeof(obj) == "Instance" and obj.Parent then
+            pcall(function() obj:Destroy() end)
         end
     end
     if entry.col == "left" then
@@ -1635,7 +1615,9 @@ function UI.Bag.DestroyStat(entry)
 end
 
 function UI.Bag.Sync(allowScan)
-    if not UI.Bag.Left or not UI.Bag.Right then return end
+    if UI.Bag.Syncing or not UI.Bag.Left or not UI.Bag.Right then return end
+    UI.Bag.Syncing = true
+    local ok, err = pcall(function()
     local r = Sell and Sell.Replica
     if (not r or type(r.Data) ~= "table" or type(r.Data.Inventory) ~= "table") and allowScan and Sell and Sell.FindReplica then
         r = Sell.FindReplica()
@@ -1694,6 +1676,9 @@ function UI.Bag.Sync(allowScan)
             end
         end
     end
+    end)
+    UI.Bag.Syncing = false
+    if not ok then warn("[KissoHub] Bag.Sync error:", err) end
 end
 
 -- ---------------- Bag ----------------
@@ -3008,7 +2993,6 @@ function Sell.Run(manual)
         local n = 0
         for _ in pairs(basket) do n += 1 end
         pcall(function() Window:Notify({ title = "Auto Sell", content = ("Sold %d ore type(s)."):format(n), duration = 3 }) end)
-        if UI.Bag and UI.Bag.Sync then pcall(UI.Bag.Sync, false) end
     end)
 end
 
@@ -3092,7 +3076,6 @@ do
                     if UI.Stats.Mobs     then UI.Stats.Mobs:Set(mobCount) end
                     if UI.Stats.Rocks    then UI.Stats.Rocks:Set(rockCount) end
                     if UI.Stats.Ores     then UI.Stats.Ores:Set(oreTotal) end
-                    if UI.Bag and UI.Bag.Sync then UI.Bag.Sync(false) end
 
                     if UI.StateTag then
                         if Sell.Busy then
