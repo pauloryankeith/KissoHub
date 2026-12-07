@@ -118,6 +118,7 @@ local State = {
     AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}, RerollDelay = 0.5,
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
+    LiveStats = true,
 }
 
 local _savePending = false
@@ -1392,6 +1393,331 @@ Window = Rayfield:CreateWindow({
     sidebarLayout = true,
     theme = "cobalt",
 })
+
+UI.SessionStart = os.time()
+UI.Stats = {}
+UI.StateTag = Window:CreateTag({ text = "IDLE", color = Color3.fromRGB(190, 40, 220) })
+Window:CreateTag({ text = "v1.9.13", color = Color3.fromRGB(0, 200, 255) })
+
+-- ---------------- Home ----------------
+do
+    local HomeTab = Window:CreateTab({ name = "🏠 Home" })
+    HomeTab:CreateSection({ name = "📊 Session Stats" })
+    local grid = HomeTab:CreateGroup()
+    local left = grid:CreateGroup({ direction = "column" })
+    local right = grid:CreateGroup({ direction = "column" })
+    UI.Stats.Session  = left:CreateStat({ name = "⏱️ Session", value = 0, suffix = " m", compact = true })
+    UI.Stats.Fps      = left:CreateStat({ name = "🎮 FPS", value = 60, compact = true })
+    UI.Stats.Players  = left:CreateStat({ name = "👥 Players", value = 1, compact = true })
+    UI.Stats.Features = left:CreateStat({ name = "⚙️ Features", value = 0, compact = true })
+    UI.Stats.Health   = right:CreateStat({ name = "❤️ HP", value = 100, compact = true })
+    UI.Stats.Mobs     = right:CreateStat({ name = "⚔️ Mobs", value = 0, compact = true })
+    UI.Stats.Rocks    = right:CreateStat({ name = "🪨 Rocks", value = 0, compact = true })
+    UI.Stats.Ores     = right:CreateStat({ name = "💎 Ores", value = 0, compact = true })
+
+    HomeTab:CreateDivider({ text = "performance" })
+    AddToggle(HomeTab, "⚡ Live Stats Refresh", State.LiveStats, function(v)
+        State.LiveStats = v
+        if not v and UI.StateTag then
+            pcall(function() UI.StateTag:Set({ text = "STATS OFF", color = Color3.fromRGB(120, 120, 140) }) end)
+        end
+        SaveConfig()
+    end, "Updates Home stats & status badge every 0.5s. Disable if it causes lag.")
+
+    HomeTab:CreateDivider({ text = "server" })
+    HomeTab:CreateSection({ name = "🌐 Server Utilities" })
+    HomeTab:CreateButton({ name = "📋 Copy Job ID", callback = function()
+        if setclipboard then
+            setclipboard(game.JobId)
+            pcall(function() Window:Notify({ title = "Server", content = "Job ID copied to clipboard.", duration = 3 }) end)
+        end
+    end })
+    HomeTab:CreateButton({ name = "🔄 Rejoin Server", callback = function()
+        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+    end })
+end
+
+UI.Bag = { Items = {}, Left = nil, Right = nil, LeftCount = 0, RightCount = 0, TotalStat = nil, TypesStat = nil }
+UI.Bag.Icons = {
+    ["Amethyst"] = "94853382794620",
+    ["Galaxite"] = "133799735725198",
+    ["Bamboo"] = "71191314588654",
+    ["Onite"] = "74898965590508",
+    ["Rivalite"] = "87905552411989",
+    ["Obsidian"] = "132627461918929",
+    ["Moon Stone"] = "78887737587499",
+    ["Darkryte"] = "80276801314956",
+    ["Marblite"] = "84508092210510",
+    ["Blue Gem Quill"] = "81735566603941",
+    ["Cuprite"] = "115228123013160",
+    ["Kyubite"] = "132792620975072",
+    ["Gulabite"] = "91712536581683",
+    ["Crimson Crystal"] = "136219709612173",
+    ["Kyomutite"] = "101524452577788",
+    ["Dark Boneite"] = "72098487777034",
+    ["Graphite"] = "108629331531583",
+    ["Fireite"] = "92779880689854",
+    ["Cryptex"] = "129708774983222",
+    ["Emerald"] = "81943454494728",
+    ["Cyanite Jade"] = "87714364592361",
+    ["Magenta Crystal"] = "90905657786147",
+    ["Evil Eye"] = "138870748650436",
+    ["Dorabell"] = "100468103917583",
+    ["Moltenfrost"] = "106715120990881",
+    ["Crimsonite"] = "122900417899384",
+    ["Lgarite"] = "97525792418294",
+    ["Malachite"] = "138334889043952",
+    ["Aurelia-no-Ki"] = "139536182184976",
+    ["Duquack"] = "109108372844384",
+    ["Gargantuan"] = "89644068018923",
+    ["Lightite"] = "71745650251093",
+    ["Bismuth"] = "128358670089687",
+    ["Golem Heart"] = "128392869919963",
+    ["Blue Crystal"] = "88017740170465",
+    ["Coinite"] = "91255407833917",
+    ["Cardboardite"] = "86594847295402",
+    ["Bananite"] = "117317961847625",
+    ["Heavenite"] = "100272467850589",
+    ["Fichillium"] = "106395553857011",
+    ["Mistvein"] = "87200845038306",
+    ["Jade"] = "88859659342773",
+    ["Melonite"] = "100724234351281",
+    ["Onyx"] = "75185160264110",
+    ["Oni Mask"] = "131190313458701",
+    ["Diamond"] = "101666614578926",
+    ["Pumpkinite"] = "91541199331552",
+    ["Prismatic Heart"] = "105088812137473",
+    ["Quartz"] = "93287983032247",
+    ["Etherealite"] = "104406288784591",
+    ["Orange Crystal"] = "75931677186604",
+    ["Azuryxite"] = "100863469130447",
+    ["Rock Seed"] = "84220720701228",
+    ["Lucky Cat"] = "115918189143478",
+    ["Poopite"] = "127162566676135",
+    ["Mythril"] = "91797503081453",
+    ["Rainbow Crystal"] = "72359557683052",
+    ["Boneite"] = "94058120791292",
+    ["Aqujade"] = "108696554045249",
+    ["Fruite"] = "102868701495232",
+    ["Mushroomite"] = "82769620657512",
+    ["Lapis Lazuli"] = "118718206440938",
+    ["Frogite"] = "89249025544217",
+    ["Platinum"] = "119662460903003",
+    ["Neurotite"] = "139185910803202",
+    ["North Star"] = "71855711104524",
+    ["Meteorite"] = "86616991177337",
+    ["Matter"] = "71785728429318",
+    ["Mosasaursit"] = "113220746651149",
+    ["Grass"] = "80978346375661",
+    ["Eye Ore"] = "123627311562174",
+    ["Magmaite"] = "87486857900007",
+    ["Duranite"] = "128622619926407",
+    ["Larimar"] = "91206265691746",
+    ["Anti Matter"] = "118996034179288",
+    ["Magit"] = "95955837001601",
+    ["Heat Steel"] = "116098296373586",
+    ["Heart Of The Island"] = "130846862431587",
+    ["Demonite"] = "124790386390284",
+    ["Iron"] = "95594440251741",
+    ["Aite"] = "79748699863646",
+    ["Aether Lotus"] = "124302330260951",
+    ["Fichilliumorite"] = "115537367505766",
+    ["Kitsunite"] = "125732407400645",
+    ["Kokorite"] = "138990619032644",
+    ["Iceite"] = "137886811028434",
+    ["Heavenly Orb"] = "138032603772818",
+    ["Copper"] = "139946426731035",
+    ["Aetherit"] = "83697461014685",
+    ["Green Crystal"] = "81237147728141",
+    ["Gold"] = "137646985091220",
+    ["Galestor"] = "117992337341817",
+    ["Frost Fossil"] = "105500904134294",
+    ["Fierce Jade"] = "113608089712719",
+    ["Ancienite"] = "75569749324136",
+    ["Pumice"] = "131886203985388",
+    ["Earthite"] = "102986762887978",
+    ["Ceyite"] = "82622958009082",
+    ["Candy Ore"] = "89042347074295",
+    ["Cobalt"] = "107486710252149",
+    ["Arcane Crystal"] = "121332217719231",
+    ["Stone"] = "117171695446688",
+    ["Roosite"] = "140407967888300",
+    ["Silver"] = "107583416522264",
+    ["Sapphire"] = "132415672487297",
+    ["Stolen Heart"] = "124942254752260",
+    ["Sanctis"] = "140648156868124",
+    ["Sun Stone"] = "97432186221373",
+    ["Ruby"] = "120950630887630",
+    ["Takiseki"] = "85197905449624",
+    ["Tungsten"] = "136925119857289",
+    ["Volcanic Rock"] = "108221031832000",
+    ["Suryafal"] = "131214394603065",
+    ["Seedheart"] = "71073975105912",
+    ["Velchire"] = "92876550947200",
+    ["Zenstone"] = "78241311292528",
+    ["Water Stone"] = "80268846006121",
+    ["Tide Carve"] = "107895942824008",
+    ["Sakuranite"] = "97405639376135",
+    ["Sulfur"] = "124926573323385",
+    ["Slimite"] = "131117462807628",
+    ["Sentira"] = "123382132691395",
+    ["Yang"] = "89856706651253",
+    ["Titanium"] = "87188166890126",
+    ["Yin"] = "86610795387370",
+    ["Wolfarite"] = "138495698924158",
+    ["Star Dust"] = "132008793062817",
+    ["Starite"] = "94323294134112",
+    ["Yin-Yang"] = "137705978339871",
+    ["Zephyte"] = "116216782537758",
+    ["Uranium"] = "118208768936575",
+    ["Scheelite"] = "98602112665316",
+    ["Voidstar"] = "72615982032485",
+    ["Tiger's Eye"] = "113834990152078",
+    ["Yeti Heart"] = "113411526182578",
+    ["Sand Stone"] = "75128673904098",
+    ["Takenokoishi"] = "131658566469711",
+    ["Tin"] = "116282191656366",
+    ["Viridite"] = "104463340606069",
+    ["Vooite"] = "117235885453300",
+    ["Sakurite"] = "131266947619204",
+    ["Voidfractal"] = "106035355465636",
+    ["Root Spire"] = "114409895381299",
+    ["Topaz"] = "99963246477735",
+    ["Vanegos"] = "129371508422474",
+    ["Shikanite"] = "126658027893351",
+    ["Singularity"] = "81864894073448",
+    ["Snowite"] = "136135346547104",
+    ["Supermassive Black Hole"] = "79150871055806",
+    ["Ryuseki"] = "106314641556246",
+    ["Wraith"] = "119544838967405",
+    ["Sealed Curse"] = "94797740982106",
+    ["Bizzarite"] = "119670717766301",
+    ["Frost Star"] = "94555071777718",
+    ["Frost Core"] = "75565471763413",
+    ["Tetrinite"] = "89322307014438",
+    ["Echotite"] = "86950749387590",
+    ["Royal Boneite"] = "102674407744730",
+    ["Umutite"] = "101891395468328",
+    ["Fireatacckite"] = "77723960856531",
+    ["Ruined Mask"] = "81588817432214",
+    ["Aidaite"] = "117498048519792",
+    ["Dunewhirl Fossil"] = "86531850360563",
+    ["Holy Iris"] = "122466769401456",
+    ["Cursed Orb"] = "77908731183914",
+    ["Merfarukite"] = "119692117964138",
+    ["Invertite"] = "111030706313776",
+    ["Dustshard"] = "85923089985260",
+    ["Desert Lapis"] = "76075385607177",
+    ["Ewalkerite"] = "93366078891663",
+}
+
+function UI.Bag.DestroyStat(entry)
+    if not entry then return end
+    local obj = entry.stat
+    if obj then
+        if type(obj.Destroy) == "function" then
+            pcall(function() obj:Destroy() end)
+        elseif type(obj.Remove) == "function" then
+            pcall(function() obj:Remove() end)
+        elseif typeof(obj) == "table" then
+            for _, k in ipairs({"Instance", "Frame", "Object", "Container"}) do
+                if typeof(obj[k]) == "Instance" then
+                    pcall(function() obj[k]:Destroy() end)
+                end
+            end
+        end
+    end
+    if entry.col == "left" then
+        UI.Bag.LeftCount = math.max(0, UI.Bag.LeftCount - 1)
+    elseif entry.col == "right" then
+        UI.Bag.RightCount = math.max(0, UI.Bag.RightCount - 1)
+    end
+end
+
+function UI.Bag.Sync(allowScan)
+    if not UI.Bag.Left or not UI.Bag.Right then return end
+    local r = Sell and Sell.Replica
+    if (not r or type(r.Data) ~= "table" or type(r.Data.Inventory) ~= "table") and allowScan and Sell and Sell.FindReplica then
+        r = Sell.FindReplica()
+    end
+    local ores = {}
+    local total, types = 0, 0
+    if r and type(r.Data) == "table" and type(r.Data.Inventory) == "table" then
+        for k, v in pairs(r.Data.Inventory) do
+            if type(k) == "string" and type(v) == "number" and v > 0 then
+                ores[k] = v
+                total += v
+                types += 1
+            end
+        end
+    end
+
+    if UI.Bag.TotalStat then pcall(function() UI.Bag.TotalStat:Set(total) end) end
+    if UI.Bag.TypesStat then pcall(function() UI.Bag.TypesStat:Set(types) end) end
+
+    -- Remove ores no longer in inventory
+    for ore, entry in pairs(UI.Bag.Items) do
+        if not ores[ore] then
+            UI.Bag.DestroyStat(entry)
+            UI.Bag.Items[ore] = nil
+        end
+    end
+
+    -- Add new ores or update counts (sorted alphabetically for newly added ores)
+    local names = {}
+    for ore in pairs(ores) do table.insert(names, ore) end
+    table.sort(names)
+
+    for _, ore in ipairs(names) do
+        local count = ores[ore]
+        local entry = UI.Bag.Items[ore]
+        if entry then
+            pcall(function() entry.stat:Set(count) end)
+        else
+            local useLeft = UI.Bag.LeftCount <= UI.Bag.RightCount
+            local parentCol = useLeft and UI.Bag.Left or UI.Bag.Right
+            local iconId = UI.Bag.Icons[ore]
+            local cfg = {
+                name = ore,
+                value = count,
+                compact = true,
+            }
+            if iconId then cfg.icon = "rbxassetid://" .. iconId end
+            local ok, statObj = pcall(function() return parentCol:CreateStat(cfg) end)
+            if ok and statObj then
+                UI.Bag.Items[ore] = { stat = statObj, col = useLeft and "left" or "right" }
+                if useLeft then
+                    UI.Bag.LeftCount += 1
+                else
+                    UI.Bag.RightCount += 1
+                end
+            end
+        end
+    end
+end
+
+-- ---------------- Bag ----------------
+do
+    local BagTab = Window:CreateTab({ name = "🎒 Bag" })
+    BagTab:CreateSection({ name = "📊 Bag Summary" })
+    local sumGrid = BagTab:CreateGroup()
+    local sumL = sumGrid:CreateGroup({ direction = "column" })
+    local sumR = sumGrid:CreateGroup({ direction = "column" })
+    UI.Bag.TotalStat = sumL:CreateStat({ name = "💎 Total Ores", value = 0, compact = true })
+    UI.Bag.TypesStat = sumR:CreateStat({ name = "📦 Ore Types", value = 0, compact = true })
+
+    BagTab:CreateButton({ name = "🔄 Refresh Bag", callback = function()
+        UI.Bag.Sync(true)
+        pcall(function() Window:Notify({ title = "Bag", content = "Bag synced with inventory.", duration = 2 }) end)
+    end })
+
+    BagTab:CreateDivider({ text = "ores in bag" })
+    BagTab:CreateSection({ name = "💎 Ores" })
+    local oreGrid = BagTab:CreateGroup()
+    UI.Bag.Left  = oreGrid:CreateGroup({ direction = "column" })
+    UI.Bag.Right = oreGrid:CreateGroup({ direction = "column" })
+    task.defer(function() UI.Bag.Sync(true) end)
+end
 
 -- ---------------- Auto Attack ----------------
 local CombatTab = Window:CreateTab({ name = "Auto Attack" })
@@ -2682,6 +3008,7 @@ function Sell.Run(manual)
         local n = 0
         for _ in pairs(basket) do n += 1 end
         pcall(function() Window:Notify({ title = "Auto Sell", content = ("Sold %d ore type(s)."):format(n), duration = 3 }) end)
+        if UI.Bag and UI.Bag.Sync then pcall(UI.Bag.Sync, false) end
     end)
 end
 
@@ -2703,6 +3030,96 @@ task.spawn(function()
         end
     end
 end)
+
+-- =================================================================
+-- HOME LIVE STATS & STATE TAG
+-- =================================================================
+do
+    local frames, lastFpsTick, currentFps = 0, os.clock(), 60
+    Track(RunService.RenderStepped:Connect(function()
+        if not State.LiveStats then return end
+        frames += 1
+        local now = os.clock()
+        if now - lastFpsTick >= 0.5 then
+            currentFps = math.floor(frames / (now - lastFpsTick) + 0.5)
+            frames = 0
+            lastFpsTick = now
+        end
+    end))
+
+    task.spawn(function()
+        while Alive do
+            if not State.LiveStats then
+                task.wait(1)
+            else
+                task.wait(0.5)
+                pcall(function()
+                    local mins = math.floor((os.time() - (UI.SessionStart or os.time())) / 60)
+                    local active = 0
+                    for _, k in ipairs({
+                        "AutoAttack", "AutoMine", "AutoSell", "AutoRetry",
+                        "AutoDodgeBoss", "AutoBreakShield", "AutoEscapeLowHP",
+                        "OreESP", "PlayerESP", "FollowTeammate", "AntiAFK",
+                    }) do
+                        if State[k] then active += 1 end
+                    end
+
+                    local _, _, hum = GetChar()
+                    local hp = hum and math.floor(hum.Health) or 0
+
+                    local living = Workspace:FindFirstChild("Living")
+                    local mobCount = living and #living:GetChildren() or 0
+
+                    local rocks = Workspace:FindFirstChild("Rocks")
+                    local rockCount = rocks and #rocks:GetChildren() or 0
+
+                    -- Read cached replica only (never triggers getgc from the Home loop)
+                    local oreTotal = 0
+                    local r = Sell.Replica
+                    if r and type(r.Data) == "table" and type(r.Data.Inventory) == "table" then
+                        for k, v in pairs(r.Data.Inventory) do
+                            if type(k) == "string" and type(v) == "number" and v > 0 then
+                                oreTotal += v
+                            end
+                        end
+                    end
+
+                    if UI.Stats.Session  then UI.Stats.Session:Set(mins) end
+                    if UI.Stats.Fps      then UI.Stats.Fps:Set(currentFps) end
+                    if UI.Stats.Players  then UI.Stats.Players:Set(#Players:GetPlayers()) end
+                    if UI.Stats.Features then UI.Stats.Features:Set(active) end
+                    if UI.Stats.Health   then UI.Stats.Health:Set(hp) end
+                    if UI.Stats.Mobs     then UI.Stats.Mobs:Set(mobCount) end
+                    if UI.Stats.Rocks    then UI.Stats.Rocks:Set(rockCount) end
+                    if UI.Stats.Ores     then UI.Stats.Ores:Set(oreTotal) end
+                    if UI.Bag and UI.Bag.Sync then UI.Bag.Sync(false) end
+
+                    if UI.StateTag then
+                        if Sell.Busy then
+                            UI.StateTag:Set({ text = "SELLING", color = Color3.fromRGB(0, 200, 255) })
+                        elseif IsEscaping() then
+                            UI.StateTag:Set({ text = "ESCAPING", color = Color3.fromRGB(255, 80, 80) })
+                        elseif State.AutoAttack and LockedTarget then
+                            UI.StateTag:Set({ text = "COMBAT", color = Color3.fromRGB(255, 100, 100) })
+                        elseif State.AutoMine and (Gliding or MineHoldRock) then
+                            UI.StateTag:Set({ text = "MINING", color = Color3.fromRGB(255, 190, 40) })
+                        elseif State.AutoAttack then
+                            UI.StateTag:Set({ text = "AUTO ATTACK", color = Color3.fromRGB(255, 130, 40) })
+                        elseif State.AutoMine then
+                            UI.StateTag:Set({ text = "AUTO MINE", color = Color3.fromRGB(255, 200, 80) })
+                        elseif State.FollowTeammate then
+                            UI.StateTag:Set({ text = "FOLLOWING", color = Color3.fromRGB(60, 160, 255) })
+                        elseif active > 0 then
+                            UI.StateTag:Set({ text = "ACTIVE", color = Color3.fromRGB(0, 220, 130) })
+                        else
+                            UI.StateTag:Set({ text = "IDLE", color = Color3.fromRGB(190, 40, 220) })
+                        end
+                    end
+                end)
+            end
+        end
+    end)
+end
 
 -- =================================================================
 -- ANTI AFK
