@@ -2047,10 +2047,11 @@ local SellTab = Window:CreateTab({ name = "Auto Sell" })
 SellTab:CreateSection({ name = "Greedy Cey" })
 AddToggle(SellTab, "Auto Sell", State.AutoSell, function(v)
     State.AutoSell = v
-    Sell.LastSell = 0          -- sell on the next check
     SaveConfig()
-    if v and not Sell.Busy then
-        task.spawn(Sell.Run, false)
+    if v then
+        Sell.StartLoop()
+    else
+        Sell.LoopId = (Sell.LoopId or 0) + 1
     end
 end, "Sells ores to Greedy Cey every Sell Interval.")
 AddDropdown(SellTab, "Sell Mode", {"Sell Selected", "Sell All Except Selected"}, State.SellMode, false, function(o)
@@ -2949,18 +2950,14 @@ function Sell.Run(manual)
     local runCmd = Sell.KnitRF("DialogueService", "RunCommand")
     local forceDlg = Sell.KnitRF("ProximityService", "ForceDialogue")
     if not runCmd or (not merchant and (not State.SellOneSession or not Sell.SessionOpened)) then
-        warn("[KissoHub] Auto Sell skipped: Greedy Cey streamed out or RunCommand missing (walk near Greedy Cey once or click Sell Now).")
+        if manual then warn("[KissoHub] Auto Sell: Greedy Cey / RunCommand not found in this server") end
         return
     end
     Sell.Busy = true
-    Sell.LastSell = tick()
+    Sell.LastSell = os.clock()
     task.spawn(function()
         local _, hrp, hum = GetChar()
         local saved, savedAnchored
-        local savedWS = hum and hum.WalkSpeed or 16
-        local savedJP = hum and hum.JumpPower or 50
-        local savedJH = hum and hum.JumpHeight or 7.2
-        local savedAR = hum and hum.AutoRotate
         local needSession = (not State.SellOneSession) or (not Sell.SessionOpened)
         local shouldMove = State.SellGoToMerchant and (State.SellMovement ~= "None (Remote Only)") and needSession and merchant ~= nil
         local ok, err = pcall(function()
@@ -2981,55 +2978,30 @@ function Sell.Run(manual)
                 end
                 task.wait(0.4)
             end
-            if State.SellOneSession then Sell.InstallSessionHook() end
             -- open the sell dialogue like the game does (or only once if One-Time NPC Session is enabled)
             if needSession and forceDlg and merchant then
                 local dlgOk = pcall(function() forceDlg:InvokeServer(merchant, "SellConfirmMisc") end)
                 if dlgOk then Sell.SessionOpened = true end
                 task.wait(0.3)
             end
-            local res = runCmd:InvokeServer("SellConfirm", { Basket = basket })
-            if res == false and State.SellOneSession and not needSession then
-                Sell.SessionOpened = false
-            end
+            runCmd:InvokeServer("SellConfirm", { Basket = basket })
             task.wait(0.3)
-            -- cleanly notify DialogueService that dialogue ended when not keeping a one-time session
-            if not State.SellOneSession then
-                local dlgEvent = Sell.KnitRE("DialogueService", "DialogueEvent")
-                if dlgEvent then pcall(function() dlgEvent:FireServer("Closed") end) end
-            end
         end)
-        -- drop any status locks added by the dialogue (DisableBackpack / movement locks)
+        -- the dialogue adds Status.DisableBackpack; drop it so tools still equip
         local char = LocalPlayer.Character
         local status = char and char:FindFirstChild("Status")
-        if status then
-            for _, flagName in ipairs({"DisableBackpack", "DisableMovement", "CantMove", "InDialogue", "Frozen"}) do
-                local flag = status:FindFirstChild(flagName)
-                if flag then pcall(function() flag:Destroy() end) end
+        local db = status and status:FindFirstChild("DisableBackpack")
+        if db then pcall(function() db:Destroy() end) end
+        if saved and hrp and hrp.Parent then
+            if State.SellMovement == "Tween" then
+                Sell.TweenTo(hrp, hum, saved)
+            else
+                hrp.CFrame = saved
             end
-        end
-        pcall(function()
-            if saved and hrp and hrp.Parent then
-                if State.SellMovement == "Tween" then
-                    Sell.TweenTo(hrp, hum, saved)
-                else
-                    hrp.CFrame = saved
-                end
-                hrp.Anchored = savedAnchored
-                hrp.AssemblyLinearVelocity = Vector3.zero
-            end
+            hrp.Anchored = savedAnchored
+            hrp.AssemblyLinearVelocity = Vector3.zero
             RestoreMovementState()
-            if hum and hum.Parent then
-                if hum.WalkSpeed <= 0 then hum.WalkSpeed = (savedWS > 0 and savedWS or 16) end
-                if hum.JumpPower <= 0 then hum.JumpPower = (savedJP > 0 and savedJP or 50) end
-                if hum.JumpHeight <= 0 then hum.JumpHeight = (savedJH > 0 and savedJH or 7.2) end
-                if savedAR ~= nil then hum.AutoRotate = savedAR else hum.AutoRotate = true end
-                hum.PlatformStand = false
-            end
-            if Workspace.CurrentCamera then
-                Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
-            end
-        end)
+        end
         Sell.Busy = false
         if not ok then
             Sell.SessionOpened = false
@@ -3041,24 +3013,27 @@ function Sell.Run(manual)
     end)
 end
 
-task.spawn(function()
-    while Alive do
-        task.wait(1)
-        if State.AutoSell and not Sell.Busy then
+-- Direct Sell-Now loop: runs Sell.Run(false) on toggle ON and repeats every SellInterval
+Sell.LoopId = 0
+function Sell.StartLoop()
+    Sell.LoopId += 1
+    local myId = Sell.LoopId
+    task.spawn(function()
+        while Alive and State.AutoSell and Sell.LoopId == myId do
+            if not Sell.Busy then
+                pcall(Sell.Run, false)
+            end
             local interval = math.max(10, tonumber(State.SellInterval) or 120)
-            if tick() - Sell.LastSell >= interval then
-                if Sell.BuildBasket() then
-                    Sell.LastSell = tick()
-                    local ok, err = pcall(Sell.Run, false)
-                    if not ok then warn("[KissoHub] Auto Sell loop error:", err) end
-                else
-                    -- nothing to sell yet; check again in 3s instead of waiting a full SellInterval
-                    Sell.LastSell = tick() - interval + 3
-                end
+            local elapsed = 0
+            while Alive and State.AutoSell and Sell.LoopId == myId and elapsed < interval do
+                task.wait(1)
+                elapsed += 1
+                interval = math.max(10, tonumber(State.SellInterval) or 120)
             end
         end
-    end
-end)
+    end)
+end
+if State.AutoSell then Sell.StartLoop() end
 
 -- =================================================================
 -- HOME LIVE STATS & STATE TAG
