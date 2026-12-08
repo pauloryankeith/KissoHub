@@ -1,5 +1,6 @@
 -- =================================================================
---   KissoHub v1.9.13  (Rayfield Gen2 UI)
+--   KissoHub v1.9.14  (Rayfield Gen2 UI)
+--   v1.9.14: new Pity Tracker tab (ore pity per rock + weekly pity caps, Bag-style stat grid)
 --   v1.9.13: Fallen Angel added to the default reroll targets
 --   v1.9.12: rare races selected by default in Auto Reroll Race
 --   v1.9.11: race list updated (Human, Dwarf, Dragon added)
@@ -118,7 +119,7 @@ local State = {
     AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}, RerollDelay = 0.5,
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
-    LiveStats = true,
+    LiveStats = true, PityAutoRefresh = false,
 }
 
 local _savePending = false
@@ -1389,7 +1390,7 @@ local UI = {}
 
 Window = Rayfield:CreateWindow({
     name = "KissoHub",
-    subtitle = "v1.9.13  |  The Forge",
+    subtitle = "v1.9.14  |  The Forge",
     sidebarLayout = true,
     theme = "cobalt",
 })
@@ -1397,7 +1398,7 @@ Window = Rayfield:CreateWindow({
 UI.SessionStart = os.time()
 UI.Stats = {}
 UI.StateTag = Window:CreateTag({ text = "IDLE", color = Color3.fromRGB(190, 40, 220) })
-Window:CreateTag({ text = "v1.9.13", color = Color3.fromRGB(0, 200, 255) })
+Window:CreateTag({ text = "v1.9.14", color = Color3.fromRGB(0, 200, 255) })
 
 -- ---------------- Home ----------------
 do
@@ -1725,6 +1726,245 @@ do
     UI.Bag.Left  = oreGrid:CreateGroup({ direction = "column" })
     UI.Bag.Right = oreGrid:CreateGroup({ direction = "column" })
     task.defer(function() UI.Bag.Sync(true) end)
+end
+
+-- ---------------- Pity Tracker ----------------
+-- Reads the game's own OrePity + OreWeeklyCap modules (same data DungeonView's loot panel uses)
+-- and the live counts from the player replica. Same stat grid + ore icons as the Bag tab.
+do   -- scoped: the main chunk is at Luau's 200-local limit
+local PT = {
+    Tab = nil, OrePity = nil, WeeklyCap = nil,
+    Sections = {},                 -- [title] = { Left, Right, Items, Counts }
+    WeekLeft = nil, WeekRight = nil,
+    WeekItems = {}, WeekCounts = { l = 0, r = 0 },
+    RocksStat = nil, WeekStat = nil,
+    Syncing = false,
+}
+
+local function LoadModule(name)
+    local Shared = ReplicatedStorage:FindFirstChild("Shared")
+    local Data = Shared and Shared:FindFirstChild("Data")
+    local mod = Data and Data:FindFirstChild(name)
+    if mod and mod:IsA("ModuleScript") then
+        local ok, res = pcall(require, mod)
+        if ok and type(res) == "table" then return res end
+    end
+    return nil
+end
+
+local function DestroyStat(obj)
+    if not obj then return end
+    if type(obj.Destroy) == "function" then
+        pcall(function() obj:Destroy() end)
+    elseif type(obj.Remove) == "function" then
+        pcall(function() obj:Remove() end)
+    end
+    if type(obj) == "table" then
+        for _, v in pairs(obj) do
+            if typeof(v) == "Instance" and v.Parent then pcall(function() v:Destroy() end) end
+        end
+    elseif typeof(obj) == "Instance" and obj.Parent then
+        pcall(function() obj:Destroy() end)
+    end
+end
+
+-- counts = { l = n, r = n } (persistent table, balances the two columns like the Bag tab)
+local function UpsertStat(items, left, right, counts, key, value, label, iconId)
+    local entry = items[key]
+    if entry then
+        pcall(function() entry.stat:Set(value) end)
+        return
+    end
+    local useLeft = counts.l <= counts.r
+    local cfg = { name = label, value = value, compact = true }
+    if iconId then cfg.icon = "rbxassetid://" .. iconId end
+    local ok, statObj = pcall(function() return (useLeft and left or right):CreateStat(cfg) end)
+    if ok and statObj then
+        items[key] = { stat = statObj, col = useLeft and "l" or "r" }
+        if useLeft then counts.l += 1 else counts.r += 1 end
+    end
+end
+
+local function PruneStats(items, counts, keep)
+    for key, entry in pairs(items) do
+        if not keep[key] then
+            DestroyStat(entry.stat)
+            counts[entry.col] = math.max(0, counts[entry.col] - 1)
+            items[key] = nil
+        end
+    end
+end
+
+-- Pity thresholds for a rock. OrePity.For(rock, tier) (used by the game for tiered rocks) returns
+-- (thresholds, dataKey); otherwise OrePity.Rocks[rock]. Returns a list of { key, thr }.
+local function PityTablesFor(rockName)
+    local out, seen = {}, {}
+    local P = PT.OrePity
+    if type(P.For) == "function" then
+        for tier = 1, 10 do
+            local ok, thr, key = pcall(P.For, rockName, tier)
+            if ok and type(thr) == "table" then
+                key = key or rockName
+                if not seen[key] then
+                    seen[key] = true
+                    table.insert(out, { key = key, thr = thr })
+                end
+            end
+        end
+    end
+    if #out == 0 and type(P.Rocks) == "table" and type(P.Rocks[rockName]) == "table" then
+        out[1] = { key = rockName, thr = P.Rocks[rockName] }
+    end
+    return out
+end
+
+local function Entry(prefix, ore, got, cap)
+    return {
+        key = prefix .. "|" .. ore,
+        label = ore .. " (" .. math.floor(got / math.max(cap, 1) * 100) .. "%)",
+        value = got .. "/" .. cap,
+        icon = UI.Bag.Icons[ore],
+    }
+end
+
+function PT.Sync()
+    if PT.Syncing or not PT.Tab then return end
+    PT.OrePity = PT.OrePity or LoadModule("OrePity")
+    PT.WeeklyCap = PT.WeeklyCap or LoadModule("OreWeeklyCap")
+    if not PT.OrePity then
+        if PT.RocksStat then pcall(function() PT.RocksStat:Set(0) end) end
+        return
+    end
+    PT.Syncing = true
+    local ok, err = pcall(function()
+        local replica = Sell.FindReplica()
+        local data = (replica and type(replica.Data) == "table") and replica.Data or {}
+        local orePity = type(data.OrePity) == "table" and data.OrePity or {}
+        local order = type(PT.OrePity.Order) == "table" and PT.OrePity.Order or {}
+
+        -- per-rock sections (rarest ore first, same as the game's loot panel)
+        local sections = {}
+        local rockNames = {}
+        for rn in pairs(type(PT.OrePity.Rocks) == "table" and PT.OrePity.Rocks or {}) do
+            table.insert(rockNames, rn)
+        end
+        table.sort(rockNames)
+        for _, rockName in ipairs(rockNames) do
+            for _, t in ipairs(PityTablesFor(rockName)) do
+                local mine = type(orePity[t.key]) == "table" and orePity[t.key] or {}
+                local entries = {}
+                for i = #order, 1, -1 do
+                    local ore = order[i]
+                    local cap = t.thr[ore]
+                    if type(cap) == "number" then
+                        local got = math.clamp(math.floor(tonumber(mine[ore]) or 0), 0, cap)
+                        table.insert(entries, Entry(t.key, ore, got, cap))
+                    end
+                end
+                if #entries > 0 then
+                    table.insert(sections, { title = "YOUR PITY · " .. string.upper(t.key), entries = entries })
+                end
+            end
+        end
+
+        -- weekly cap section
+        local weekEntries, weekTotal = {}, 0
+        local W = PT.WeeklyCap
+        if W and type(W.Ores) == "table" then
+            local counts = {}
+            if type(W.Saved) == "function" then
+                local wok, res = pcall(W.Saved, data)
+                if wok and type(res) == "table" and type(res.Counts) == "table" then counts = res.Counts end
+            end
+            for i = #order, 1, -1 do
+                local ore = order[i]
+                local cap = W.Ores[ore]
+                if type(cap) == "number" then
+                    local got = math.min(math.floor(tonumber(counts[ore]) or 0), cap)
+                    weekTotal += got
+                    table.insert(weekEntries, Entry("week", ore, got, cap))
+                end
+            end
+        end
+
+        if PT.RocksStat then pcall(function() PT.RocksStat:Set(#sections) end) end
+        if PT.WeekStat then pcall(function() PT.WeekStat:Set(weekTotal) end) end
+
+        -- rock sections: created on first sight, then just updated
+        local seen = {}
+        for _, sec in ipairs(sections) do
+            seen[sec.title] = true
+            local cur = PT.Sections[sec.title]
+            if not cur then
+                PT.Tab:CreateSection({ name = "🪨 " .. sec.title })
+                local grid = PT.Tab:CreateGroup()
+                cur = {
+                    Left = grid:CreateGroup({ direction = "column" }),
+                    Right = grid:CreateGroup({ direction = "column" }),
+                    Items = {}, Counts = { l = 0, r = 0 },
+                }
+                PT.Sections[sec.title] = cur
+            end
+            local keep = {}
+            for _, e in ipairs(sec.entries) do
+                keep[e.key] = true
+                UpsertStat(cur.Items, cur.Left, cur.Right, cur.Counts, e.key, e.value, e.label, e.icon)
+            end
+            PruneStats(cur.Items, cur.Counts, keep)
+        end
+        for title, cur in pairs(PT.Sections) do
+            if not seen[title] then   -- section vanished: empty it (the header can't be removed)
+                PruneStats(cur.Items, cur.Counts, {})
+            end
+        end
+
+        local keep = {}
+        for _, e in ipairs(weekEntries) do
+            keep[e.key] = true
+            UpsertStat(PT.WeekItems, PT.WeekLeft, PT.WeekRight, PT.WeekCounts, e.key, e.value, e.label, e.icon)
+        end
+        PruneStats(PT.WeekItems, PT.WeekCounts, keep)
+    end)
+    PT.Syncing = false
+    if not ok then warn("[KissoHub] PityTracker.Sync error: " .. tostring(err)) end
+end
+
+local PityTab = Window:CreateTab({ name = "💎 Pity Tracker" })
+PT.Tab = PityTab
+PityTab:CreateSection({ name = "📊 Pity Summary" })
+local sumGrid = PityTab:CreateGroup()
+local sumL = sumGrid:CreateGroup({ direction = "column" })
+local sumR = sumGrid:CreateGroup({ direction = "column" })
+PT.RocksStat = sumL:CreateStat({ name = "🪨 Rocks Tracked", value = 0, compact = true })
+PT.WeekStat  = sumR:CreateStat({ name = "📅 Week Total", value = 0, compact = true })
+
+PityTab:CreateButton({ name = "🔄 Refresh Pity", callback = function()
+    PT.Sync()
+    pcall(function() Window:Notify({ title = "Pity Tracker", content = "Pity counts refreshed.", duration = 2 }) end)
+end })
+AddToggle(PityTab, "⚡ Auto Refresh (30s)", State.PityAutoRefresh, function(v)
+    State.PityAutoRefresh = v
+    SaveConfig()
+end, "Re-reads your pity counts every 30 seconds.")
+
+PityTab:CreateDivider({ text = "this week" })
+PityTab:CreateSection({ name = "📅 PITY THIS WEEK" })
+local weekGrid = PityTab:CreateGroup()
+PT.WeekLeft  = weekGrid:CreateGroup({ direction = "column" })
+PT.WeekRight = weekGrid:CreateGroup({ direction = "column" })
+
+task.spawn(function()
+    task.wait(3)   -- let the replica / modules settle
+    while Alive do
+        pcall(PT.Sync)
+        for _ = 1, 30 do
+            if not Alive then return end
+            task.wait(1)
+            if not State.PityAutoRefresh then break end
+        end
+        while Alive and not State.PityAutoRefresh do task.wait(1) end
+    end
+end)
 end
 
 -- ---------------- Auto Attack ----------------
