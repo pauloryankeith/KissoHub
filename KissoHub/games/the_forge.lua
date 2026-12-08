@@ -1,5 +1,27 @@
 -- =================================================================
 --   KissoHub v1.9.13  (Rayfield Gen2 UI)
+--   v1.9.13: Fallen Angel added to the default reroll targets
+--   v1.9.12: rare races selected by default in Auto Reroll Race
+--   v1.9.11: race list updated (Human, Dwarf, Dragon added)
+--   v1.9.10: Diagonal Angle slider back
+--   v1.9.9: Anti AFK (Misc tab)
+--   v1.9.8: settings cleanup. Position modes = Diagonal / Behind (+ Lock Behind),
+--           Pathfinding / Nearby Attack / Above / Below / Orbit removed, Float uses a
+--           platform only, Fly Speed also drives mining glide, new Player ESP,
+--           new Auto Reroll Race tab, mining settings renamed
+--   v1.9.7: Auto Sell tab (Greedy Cey: ForceDialogue + RunCommand "SellConfirm")
+--   v1.9.6: Raid Auto Retry uses RaidService.RF.Vote:InvokeServer("Retry");
+--           Max Retry Attempts now actually used
+--   v1.9.5: "Behind" position mode (always stays at the enemy's back);
+--           Eclipse Boss is hardcoded to use Behind
+--   v1.9.4: Auto Dodge Boss Skills (Moon / Sun / Eclipse Boss, reads their
+--           playing animations) + Auto Break Boss Shield (pickaxe the
+--           BossShieldPumpkins while the boss's ShieldActive is on)
+--   v1.9.3: Follow Teammate (follows a selected player while Auto Attack
+--           has no mob to fight; works with Fly and Tween)
+--   v1.9.2: Auto Attack / Auto Mine swing fixed (remote gets tool NAME,
+--           tool is equipped from backpack, tool:Activate() always runs,
+--           v1.7.4 attack reach restored)
 -- =================================================================
 
 local Players            = game:GetService("Players")
@@ -2027,6 +2049,9 @@ AddToggle(SellTab, "Auto Sell", State.AutoSell, function(v)
     State.AutoSell = v
     Sell.LastSell = 0          -- sell on the next check
     SaveConfig()
+    if v and not Sell.Busy then
+        task.spawn(Sell.Run, false)
+    end
 end, "Sells ores to Greedy Cey every Sell Interval.")
 AddDropdown(SellTab, "Sell Mode", {"Sell Selected", "Sell All Except Selected"}, State.SellMode, false, function(o)
     State.SellMode = o[1] or "Sell Selected"
@@ -2924,7 +2949,7 @@ function Sell.Run(manual)
     local runCmd = Sell.KnitRF("DialogueService", "RunCommand")
     local forceDlg = Sell.KnitRF("ProximityService", "ForceDialogue")
     if not runCmd or (not merchant and (not State.SellOneSession or not Sell.SessionOpened)) then
-        if manual then warn("[KissoHub] Auto Sell: Greedy Cey / RunCommand not found in this server") end
+        warn("[KissoHub] Auto Sell skipped: Greedy Cey streamed out or RunCommand missing (walk near Greedy Cey once or click Sell Now).")
         return
     end
     Sell.Busy = true
@@ -2932,6 +2957,10 @@ function Sell.Run(manual)
     task.spawn(function()
         local _, hrp, hum = GetChar()
         local saved, savedAnchored
+        local savedWS = hum and hum.WalkSpeed or 16
+        local savedJP = hum and hum.JumpPower or 50
+        local savedJH = hum and hum.JumpHeight or 7.2
+        local savedAR = hum and hum.AutoRotate
         local needSession = (not State.SellOneSession) or (not Sell.SessionOpened)
         local shouldMove = State.SellGoToMerchant and (State.SellMovement ~= "None (Remote Only)") and needSession and merchant ~= nil
         local ok, err = pcall(function()
@@ -2964,12 +2993,21 @@ function Sell.Run(manual)
                 Sell.SessionOpened = false
             end
             task.wait(0.3)
+            -- cleanly notify DialogueService that dialogue ended when not keeping a one-time session
+            if not State.SellOneSession then
+                local dlgEvent = Sell.KnitRE("DialogueService", "DialogueEvent")
+                if dlgEvent then pcall(function() dlgEvent:FireServer("Closed") end) end
+            end
         end)
-        -- the dialogue adds Status.DisableBackpack; drop it so tools still equip
+        -- drop any status locks added by the dialogue (DisableBackpack / movement locks)
         local char = LocalPlayer.Character
         local status = char and char:FindFirstChild("Status")
-        local db = status and status:FindFirstChild("DisableBackpack")
-        if db then pcall(function() db:Destroy() end) end
+        if status then
+            for _, flagName in ipairs({"DisableBackpack", "DisableMovement", "CantMove", "InDialogue", "Frozen"}) do
+                local flag = status:FindFirstChild(flagName)
+                if flag then pcall(function() flag:Destroy() end) end
+            end
+        end
         pcall(function()
             if saved and hrp and hrp.Parent then
                 if State.SellMovement == "Tween" then
@@ -2979,7 +3017,17 @@ function Sell.Run(manual)
                 end
                 hrp.Anchored = savedAnchored
                 hrp.AssemblyLinearVelocity = Vector3.zero
-                RestoreMovementState()
+            end
+            RestoreMovementState()
+            if hum and hum.Parent then
+                if hum.WalkSpeed <= 0 then hum.WalkSpeed = (savedWS > 0 and savedWS or 16) end
+                if hum.JumpPower <= 0 then hum.JumpPower = (savedJP > 0 and savedJP or 50) end
+                if hum.JumpHeight <= 0 then hum.JumpHeight = (savedJH > 0 and savedJH or 7.2) end
+                if savedAR ~= nil then hum.AutoRotate = savedAR else hum.AutoRotate = true end
+                hum.PlatformStand = false
+            end
+            if Workspace.CurrentCamera then
+                Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
             end
         end)
         Sell.Busy = false
