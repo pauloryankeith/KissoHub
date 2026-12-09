@@ -1,5 +1,6 @@
 -- =================================================================
---   KissoHub v1.9.14  (Rayfield Gen2 UI)
+--   KissoHub v1.9.15  (Rayfield Gen2 UI)
+--   v1.9.15: new Forge tab (auto hammer/melt/pour/mold + golem autoplay), tab icons
 --   v1.9.14: new Pity Tracker tab (ore pity per rock + weekly pity caps, Bag-style stat grid)
 --   v1.9.13: Fallen Angel added to the default reroll targets
 --   v1.9.12: rare races selected by default in Auto Reroll Race
@@ -120,6 +121,7 @@ local State = {
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
     LiveStats = true, PityAutoRefresh = false,
+    ForgeMinigames = false, ForgeGolem = false, ForgeAccept = false, ForgeOffsetMs = -10,
 }
 
 local _savePending = false
@@ -1390,7 +1392,7 @@ local UI = {}
 
 Window = Rayfield:CreateWindow({
     name = "KissoHub",
-    subtitle = "v1.9.14  |  The Forge",
+    subtitle = "v1.9.15  |  The Forge",
     sidebarLayout = true,
     theme = "cobalt",
 })
@@ -1398,7 +1400,7 @@ Window = Rayfield:CreateWindow({
 UI.SessionStart = os.time()
 UI.Stats = {}
 UI.StateTag = Window:CreateTag({ text = "IDLE", color = Color3.fromRGB(190, 40, 220) })
-Window:CreateTag({ text = "v1.9.14", color = Color3.fromRGB(0, 200, 255) })
+Window:CreateTag({ text = "v1.9.15", color = Color3.fromRGB(0, 200, 255) })
 
 -- ---------------- Home ----------------
 do
@@ -1967,8 +1969,183 @@ task.spawn(function()
 end)
 end
 
+-- ---------------- Forge (auto minigames) ----------------
+-- You pick ores + press FORGE yourself; the minigames then play themselves.
+--  * Hammer: wraps the game's OnClientInvoke and clicks each ring at Lifetime*25/44 (the PERFECT moment)
+--  * Mold taps: fired through the mold's ClickDetector
+--  * Melt / Pour (no FastForge): replaced by a "perfect play" timer returning StartTime+elapsed
+--  * Golem: switches on the game's own GolemMinigame.AutoPlay (always Perfect)
+do
+local FG = { Notes = 0, Perfect = 0, Grade = "-", Stage = "Idle", Conns = {} }
+genv.__KH_Forge = FG
+local function fgTrack(c) table.insert(FG.Conns, c); return c end
+local function fgFire(sig)
+    if firesignal and pcall(firesignal, sig) then return end
+    if getconnections then for _, c in ipairs(getconnections(sig)) do pcall(function() c:Fire() end) end end
+end
+
+local ok, err = pcall(function()
+    local RSs = ReplicatedStorage
+    local Knit   = require(RSs.Shared.Packages.Knit)
+    local Clock  = require(RSs.Shared.Clock)
+    local ForgeC = Knit.GetController("ForgeController")
+    local UIC    = Knit.GetController("UIController")
+    local FCF    = RSs.Controllers.ForgeController
+    FG.ForgeC, FG.UIC = ForgeC, UIC
+
+    -- Melt / Pour
+    local MeltM, PourM = require(FCF.MeltMinigame), require(FCF.PourMinigame)
+    local origMelt, origPour = MeltM.Start, PourM.Start
+    local function active() return Alive and (State.ForgeMinigames or State.ForgeGolem) end
+    MeltM.Start = function(self, d)
+        if not active() then return origMelt(self, d) end
+        local off = Clock.Now() - d.StartTime
+        task.wait(d.RequiredTime * 1.15 + 0.25)
+        local okp, list = pcall(function() return UIC.Modules.Forge.physicalOres end)
+        if okp and type(list) == "table" then for _, o in pairs(list) do pcall(function() o:Destroy() end) end end
+        return Clock.Now() - off - 0.016
+    end
+    PourM.Start = function(self, d)
+        if not active() then return origPour(self, d) end
+        local off = Clock.Now() - d.StartTime
+        task.wait(d.RequiredTime + 0.3)
+        return Clock.Now() - off - 0.016
+    end
+
+    -- Hammer notes
+    local HRF = FCF.HammerMinigame:WaitForChild("RemoteFunction")
+    genv.__KH_wrapped = genv.__KH_wrapped or setmetatable({}, { __mode = "k" })
+    if not genv.__KH_hooked and hookmetamethod then
+        genv.__KH_hooked = true
+        local old; old = hookmetamethod(game, "__newindex", newcclosure(function(self, k, v)
+            local st = genv.__KH_Forge
+            if st and st.Hooked and State.ForgeMinigames and Alive and rawequal(self, HRF)
+               and k == "OnClientInvoke" and type(v) == "function" and not genv.__KH_wrapped[v] then
+                local orig = v
+                v = function(p, ...)
+                    if type(p) == "table" and p.Lifetime then st.Life = p.Lifetime end
+                    return orig(p, ...)
+                end
+                genv.__KH_wrapped[v] = true
+            end
+            return old(self, k, v)
+        end))
+    end
+    FG.Hooked, FG.Life = true, 1.5
+    local HGui = UIC.PlayerGui:WaitForChild("Forge"):WaitForChild("HammerMinigame")
+    fgTrack(HGui.ChildAdded:Connect(function(c)
+        if not (Alive and State.ForgeMinigames) then return end
+        if c:IsA("GuiButton") then
+            local tAdd, life = os.clock(), FG.Life
+            FG.Notes = FG.Notes + 1
+            task.spawn(function()
+                local target = tAdd + life * 25 / 44 + (State.ForgeOffsetMs or -10) / 1000
+                while os.clock() < target - 0.03 do task.wait() end
+                while os.clock() < target do RunService.Heartbeat:Wait() end
+                if c.Parent then fgFire(c.MouseButton1Click) end
+            end)
+        else
+            FG.Grade = c.Name
+            if c.Name == "Perfect" then FG.Perfect = FG.Perfect + 1 end
+            if FG.Refresh then FG.Refresh() end
+        end
+    end))
+    fgTrack(workspace:WaitForChild("Debris").ChildAdded:Connect(function(c)
+        if not (Alive and State.ForgeMinigames and ForgeC.ForgeActive) then return end
+        if not c.Name:lower():find("mold") then return end
+        local cd = c:WaitForChild("ClickDetector", 3)
+        if not cd then return end
+        task.wait(2.0)   -- the game connects MouseClick after task.wait(1.8)
+        for _ = 1, 3 do
+            if not c.Parent then break end
+            pcall(fireclickdetector, cd); task.wait(0.35)
+        end
+    end))
+
+    -- Golem autoplay
+    FG.GolemM = require(FCF.GolemMinigame)
+    FG.GolemM.AutoPlay = State.ForgeGolem == true
+
+    -- Stage + warnings + optional auto Accept
+    fgTrack(game:GetService("LogService").MessageOut:Connect(function(msg)
+        if msg:find("%[Forge%]") or msg:find("failed to initiate forging") then
+            FG.Warn = msg:sub(1, 80); if FG.Refresh then FG.Refresh() end
+        end
+    end))
+    task.spawn(function()
+        local lastAccept, n = 0, 0
+        while Alive and genv.__KH_Forge == FG do
+            local s = ForgeC.Sequence
+            if s ~= FG.Stage then FG.Stage = s or "Idle"; if FG.Refresh then FG.Refresh() end end
+            if State.ForgeAccept and s == "Showcase" and os.clock() - lastAccept > 0.7 then
+                lastAccept = os.clock(); n = n + 1
+                local gui = UIC.PlayerGui:FindFirstChild("Forge")
+                for _, d in ipairs(gui and gui:GetDescendants() or {}) do
+                    if d.Name == "AcceptButton" then
+                        local b = d:IsA("GuiButton") and d or d:FindFirstChildWhichIsA("GuiButton", true)
+                        if b and b.Visible then fgFire(n % 2 == 1 and b.MouseButton1Click or b.Activated); break end
+                    end
+                end
+            end
+            task.wait(0.25)
+        end
+    end)
+
+    genv.__KH_ForgeStop = function()
+        FG.Hooked = false
+        for _, c in ipairs(FG.Conns) do pcall(function() c:Disconnect() end) end
+        MeltM.Start, PourM.Start = origMelt, origPour
+        if FG.GolemM then FG.GolemM.AutoPlay = false end
+    end
+end)
+if not ok then FG.Warn = "setup failed: " .. tostring(err):sub(1, 70) end
+
+-- UI
+local ForgeTab = Window:CreateTab({ name = "🔨 Forge" })
+ForgeTab:CreateSection({ name = "📊 Forge Status" })
+local fgGrid = ForgeTab:CreateGroup()
+local fgL = fgGrid:CreateGroup({ direction = "column" })
+local fgR = fgGrid:CreateGroup({ direction = "column" })
+local stStage   = fgL:CreateStat({ name = "🔥 Stage", value = "Idle", compact = true })
+local stGrade   = fgR:CreateStat({ name = "🎯 Last Hit", value = "-", compact = true })
+local stNotes   = fgL:CreateStat({ name = "🔨 Notes Hit", value = 0, compact = true })
+local stPerfect = fgR:CreateStat({ name = "✨ Perfects", value = 0, compact = true })
+FG.Refresh = function()
+    pcall(function()
+        stStage:Set(tostring(FG.Stage)); stGrade:Set(tostring(FG.Grade))
+        stNotes:Set(FG.Notes); stPerfect:Set(FG.Perfect)
+    end)
+end
+
+ForgeTab:CreateSection({ name = "🗡️ Auto Forge (Weapons / Armor)" })
+AddToggle(ForgeTab, "🔨 Auto Minigames", State.ForgeMinigames, function(v)
+    State.ForgeMinigames = v; SaveConfig()
+end, "Select ores and press FORGE yourself - mold taps, melt, pour and hammer notes play perfectly.")
+AddSlider(ForgeTab, "⏱️ Hammer Click Offset", -50, 50, State.ForgeOffsetMs or -10, function(v)
+    State.ForgeOffsetMs = v; SaveConfig()
+end, " ms", 1)
+
+ForgeTab:CreateSection({ name = "🗿 Auto Forge (Golem)" })
+AddToggle(ForgeTab, "🗿 Golem Auto Play", State.ForgeGolem, function(v)
+    State.ForgeGolem = v; SaveConfig()
+    if FG.GolemM then FG.GolemM.AutoPlay = v end
+end, "Uses the game's own Perfect autoplay for the golem pour + build minigames.")
+
+ForgeTab:CreateSection({ name = "⚙️ Options" })
+AddToggle(ForgeTab, "✅ Auto Accept Result", State.ForgeAccept, function(v)
+    State.ForgeAccept = v; SaveConfig()
+end, "Clicks Accept on the result card automatically.")
+ForgeTab:CreateButton({ name = "🧹 Reset Counters", callback = function()
+    FG.Notes, FG.Perfect, FG.Grade, FG.Warn = 0, 0, "-", nil
+    FG.Refresh()
+end })
+local warnStat = ForgeTab:CreateStat({ name = "⚠️ Last Warning", value = FG.Warn or "none", compact = true })
+local _r = FG.Refresh
+FG.Refresh = function() _r(); pcall(function() warnStat:Set(FG.Warn or "none") end) end
+end
+
 -- ---------------- Auto Attack ----------------
-local CombatTab = Window:CreateTab({ name = "Auto Attack" })
+local CombatTab = Window:CreateTab({ name = "⚔️ Auto Attack" })
 CombatTab:CreateSection({ name = "Target Settings" })
 
 UI.AutoAttackToggle = AddToggle(CombatTab, "Enable Auto Attack", State.AutoAttack, function(v)
@@ -2142,7 +2319,7 @@ AddSlider(CombatTab, "Resume HP", 1, 100, State.LowHPResume, function(v)
 end, "%", 1)
 
 -- ---------------- Auto Mining ----------------
-local MiningTab = Window:CreateTab({ name = "Auto Mining" })
+local MiningTab = Window:CreateTab({ name = "⛏️ Auto Mining" })
 MiningTab:CreateSection({ name = "Mining" })
 AddToggle(MiningTab, "Enable Auto Mine", State.AutoMine, function(v)
     State.AutoMine = v
@@ -2283,7 +2460,7 @@ end, "Prints how many rocks pass each check.")
 -- ---------------- Misc ----------------
 -- ---------------- Auto Sell ----------------
 do   -- scoped: the main chunk is at Luau's 200-local limit
-local SellTab = Window:CreateTab({ name = "Auto Sell" })
+local SellTab = Window:CreateTab({ name = "💰 Auto Sell" })
 SellTab:CreateSection({ name = "Greedy Cey" })
 AddToggle(SellTab, "Auto Sell", State.AutoSell, function(v)
     State.AutoSell = v
@@ -2346,7 +2523,7 @@ end
 
 -- ---------------- Auto Reroll Race ----------------
 do
-local RerollTab = Window:CreateTab({ name = "Auto Reroll Race" })
+local RerollTab = Window:CreateTab({ name = "🎲 Auto Reroll Race" })
 RerollTab:CreateSection({ name = "Reroll" })
 RR.Toggle = AddToggle(RerollTab, "Auto Reroll", false, function(v)
     RR.On = v
@@ -2366,7 +2543,7 @@ AddButton(RerollTab, "Print Current Race", function()
 end, "Debug: prints your current race to the console (F9).")
 end
 
-local MiscTab = Window:CreateTab({ name = "Misc" })
+local MiscTab = Window:CreateTab({ name = "⚙️ Misc" })
 MiscTab:CreateSection({ name = "Anti AFK" })
 AddToggle(MiscTab, "Anti AFK", State.AntiAFK, function(v)
     State.AntiAFK = v
@@ -3559,6 +3736,7 @@ genv.KissoHubCleanup = function()
     pcall(ClearOreBillboards)
     pcall(RemovePlatform)
     RR.On = false
+    if genv.__KH_ForgeStop then pcall(genv.__KH_ForgeStop) end
     pcall(PE.Clear)
     if OreESPFolder then pcall(function() OreESPFolder:Destroy() end) end
     if QuickGui then pcall(function() QuickGui:Destroy() end) end
