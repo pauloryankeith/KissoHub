@@ -1,5 +1,7 @@
 -- =================================================================
---   KissoHub v1.9.15  (Rayfield Gen2 UI)
+--   KissoHub v1.9.17  (Rayfield Gen2 UI)
+--   v1.9.17: Frost Wyrm, Ice Dwarf, Krampus, Wendigo added to the default reroll targets
+--   v1.9.16: race list updated (Frost Wyrm, Ice Dwarf, Krampus, Wendigo added)
 --   v1.9.15: new Forge tab (auto hammer/melt/pour/mold + golem autoplay), tab icons
 --   v1.9.14: new Pity Tracker tab (ore pity per rock + weekly pity caps, Bag-style stat grid)
 --   v1.9.13: Fallen Angel added to the default reroll targets
@@ -117,7 +119,7 @@ local State = {
     AutoRetry = false, AutoRetryOnlyOnWin = false, AutoRetryDelay = 1.5, AutoRetryMaxAttempts = 3,
     AutoSell = false, SellMode = "Sell Selected", SellOresArray = {}, SellKeep = 0,
     SellInterval = 120, SellGoToMerchant = true, SellMovement = "Tween", SellOneSession = true,
-    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}, RerollDelay = 0.5,
+    AntiAFK = true, PlayerESP = false, RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel", "Frost Wyrm", "Ice Dwarf", "Krampus", "Wendigo"}, RerollDelay = 0.5,
     FollowTeammate = false, FollowPlayerName = "", FollowDistance = 8,
     AutoDodgeBoss = false, DodgeCombos = false, DodgeRange = 120, AutoBreakShield = false,
     LiveStats = true, PityAutoRefresh = false,
@@ -168,10 +170,10 @@ local function LoadConfig()
             State.SkipRockOreMap = State.SkipRockOreMap or {}
             State.OreESP = State.OreESP or false
             State.RerollRacesArray = State.RerollRacesArray or {}
-            if not data.RerollDefaultsV3 then   -- old config: apply the new default selection once
-                State.RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel"}
+            if not data.RerollDefaultsV4 then   -- old config: apply the new default selection once
+                State.RerollRacesArray = {"Angel", "Demon", "Orc Lord", "Dryad", "Archangel", "Kitsune", "Dragon", "Fallen Angel", "Frost Wyrm", "Ice Dwarf", "Krampus", "Wendigo"}
             end
-            State.RerollDefaultsV3 = true
+            State.RerollDefaultsV4 = true
             if State.TargetMobsArray then
                 table.clear(State.TargetMobs)
                 for _, n in ipairs(State.TargetMobsArray) do State.TargetMobs[n] = true end
@@ -211,9 +213,9 @@ local MinePlatform = nil                   -- invisible part used by Float Metho
 local RR = { On = false }          -- Auto Reroll Race
 RR.List = {   -- from ReplicatedStorage Races + the Race Chances panel
     "Angel", "Archangel", "Demon", "Developer", "Dragon", "Dragonborn",
-    "Dryad", "Dwarf", "Elf", "Fairy", "Fallen Angel", "Felynx", "Goblin", "Golem",
-    "Human", "Imp", "Kitsune", "Minotaur", "Orc", "Orc Lord", "Shadow",
-    "Undead", "Vampire", "Zombie",
+    "Dryad", "Dwarf", "Elf", "Fairy", "Fallen Angel", "Felynx", "Frost Wyrm", "Goblin", "Golem",
+    "Human", "Ice Dwarf", "Imp", "Kitsune", "Krampus", "Minotaur", "Orc", "Orc Lord", "Shadow",
+    "Undead", "Vampire", "Wendigo", "Zombie",
 }
 local PE = { Items = {} }         -- Player ESP
 local AFK = { LastKick = 0 }     -- Anti AFK
