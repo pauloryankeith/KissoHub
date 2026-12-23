@@ -1,11 +1,18 @@
 ---
 name: kissohub-game-dev
-description: Use when inspecting, debugging, extending, refactoring, documenting, or integrating KissoHub Roblox Lua/Luau modules and standalone tools. Prioritizes The Forge, Survive the Apocalypse, KissoForest, and KissoESP patterns; especially single-instance replacement, cleanup, Rayfield/custom UI, ESP tracking, state synchronization, game systems, remotes, and loader integration.
+description: Use when inspecting, debugging, extending, refactoring, documenting, or integrating KissoHub Roblox Lua/Luau modules and standalone tools. Prioritizes The Forge, Survive the Apocalypse, KissoForest, and KissoESP patterns; especially single-instance replacement, cleanup, Rayfield Gen2 UI, ESP tracking, state synchronization, game systems, remotes, and loader integration.
 ---
 
 # KissoHub Game Development
 
 Work from KissoHub's real implementation, not generic assumptions about Roblox games. The current preferred examples are The Forge, Survive the Apocalypse, and the user-provided standalone KissoForest and KissoESP scripts. Read `references/repo-guide.md` and `references/single-instance-lifecycle.md` before designing a new long-running or re-executable script.
+
+## Mandatory UI framework
+
+- **Rayfield Gen2 is required for all new KissoHub scripts and modules.** Build every new window, tab, section, control, notification, and dashboard element with the repository's current Rayfield Gen2 API and established patterns.
+- Do not build a bespoke Roblox-instance UI, a custom ScreenGui framework, or use an older Rayfield API for new work. Do not silently switch to a custom UI if the Gen2 bootstrap fails; inspect the existing Gen2 bootstrap/fallback used by `KissoHub/core.lua` or the target modules, and report a genuine dependency blocker.
+- When modifying an existing module, preserve its current UI during non-UI changes. When adding UI to a legacy module, use Rayfield Gen2 for the new controls without performing an unrequested full UI migration. Migrate an existing custom or older UI only when explicitly requested.
+- KissoForest and KissoESP remain useful references for ESP tracking, discovery, configuration, lifecycle, and cleanup. Their hand-built UI is legacy reference material, not a pattern for new UI.
 
 ## Start here
 
@@ -20,11 +27,11 @@ Work from KissoHub's real implementation, not generic assumptions about Roblox g
 1. Scope the change. Identify the exact game module, user-visible feature, dependent state, UI controls, remote/instance dependencies, execution entrypoint, and whether the change belongs in a game module, core.lua, or loader.lua.
 2. Trace before changing. Follow the current flow from discovery/helper → state → task or event handler → UI control → live stats. Inspect all call sites before changing a helper or shared state field.
 3. Choose lifecycle ownership before creating work that survives the current call stack. For a standalone script, use one unique instance registry and a complete idempotent Destroy/Unload routine. For loader-managed modules, coordinate replacement through one loader/core owner rather than adding colliding global guards to every module. Follow references/single-instance-lifecycle.md.
-4. Preserve the module's local style. The repository mixes camelCase, PascalCase, different Rayfield key casing, and standalone custom UI. Keep a focused change consistent with the target file; do not perform unrelated style migrations.
+4. Preserve the module's local style. The repository mixes camelCase, PascalCase, and different Rayfield key casing. Keep code changes consistent with the target file, but follow the mandatory Rayfield Gen2 UI rule for all new UI. Do not perform unrelated style migrations.
 5. Discover instances defensively. Use the exact hierarchy already observed in the target game module. Guard optional folders, characters, humanoids, prompts, and remotes. Use bounded WaitForChild calls where the existing pattern does so. Never invent a remote name, argument order, attribute, or object path.
 6. Keep state explicit. Older modules use local flags; my_coding_company.lua groups feature state in Toggles; survive_the_apocalypse.lua uses State plus SetFeature; the_forge.lua uses broader State/config tables. Follow the target module's pattern. Keep each UI control and its backing state synchronized.
 7. Control loops and events. A toggle must stop its work when switched off. Check ownership and feature state inside long batches, choose deliberate wait intervals, bound retries, and throttle repeated remote or prompt actions. Track every long-lived connection and clean up owned resources. Restore modified values when a feature is disabled or the module is torn down.
-8. Build UI consistently. Use the Rayfield Gen2 APIs or custom UI primitives demonstrated by the target module. Group controls into meaningful tabs/sections, use unique persistent flag values, provide safe defaults, and reuse existing notification/stat helpers where appropriate. Keep labels and descriptions truthful about what the feature actually does.
+8. Build UI with Rayfield Gen2. Use the current Gen2 API and the repository's established bootstrap/wrapper patterns for every new window, tab, section, toggle, button, slider, dropdown, notification, and dashboard element. Do not create custom ScreenGui/UI frameworks or fall back to older UI APIs for new work. Use unique persistent flag values, safe defaults, and truthful labels. Preserve an existing legacy UI unless a migration is explicitly requested.
 9. Keep live status honest. Update session, feature, player, FPS, ping, counters, and other dashboard values from values the code actually reads. Do not report a successful action until the call succeeds or the game state confirms it.
 10. Check integration. If a module is intended to load through loader.lua, verify its filename is registered in KissoHub/core.lua's GAMES table under the correct PlaceId. Do not assume a file in KissoHub/games is automatically supported.
 11. Validate and report. Run available syntax/static checks. If no Roblox/Luau runtime or target game session is available, say that the result was statically reviewed but not runtime-tested. Summarize changed files, behavior, validation, and remaining uncertainty.
