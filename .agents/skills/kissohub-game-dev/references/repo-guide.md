@@ -1,6 +1,6 @@
 # KissoHub repository and recent-work guide
 
-Snapshot inspected from pauloryankeith/KissoHub on main on 2026-12-24, plus the user's recent standalone reference files KissoForest v1.2.0 and KissoESP v1.0.0. Line counts and source behavior can change; re-open files before editing. The two standalone reference files were uploaded in conversation and are not currently part of the repository tree.
+Snapshot inspected from the KissoHub repository on main on 2026-12-24, plus the recent standalone reference files KissoForest v1.2.0 and KissoESP v1.0.0. Line counts and source behavior can change; re-open files before editing. The two standalone reference files were uploaded in conversation and are not currently part of the repository tree.
 
 ## Preferred recent-work exemplars
 
@@ -8,8 +8,8 @@ Snapshot inspected from pauloryankeith/KissoHub on main on 2026-12-24, plus the 
 |---|---|---|
 | `KissoHub/games/the_forge.lua` v1.9.17 | Complex gameplay module, broad state/config, tracked connections, movement cleanup, mining/combat/forge systems, feature managers. | Has a top-level re-execution guard using `genv.KissoHubCleanup`; cleanup marks `Alive=false`, disconnects tracked connections, restores/clears owned systems, and unloads the window. |
 | `KissoHub/games/survive_the_apocalypse.lua` v1.11.4 | Broad `State` table, `SetFeature` synchronization, target/item/drone caches, combat and utility tabs, custom quick-action overlay. | Has an overlay-only duplicate-creation guard (`OnScreenUI.Gui`); the inspected source does not show a full script-level instance registry and teardown. Do not assume all workers/connections are replaced on re-execution. |
-| User upload `KissoForest (1).lua` v1.2.0 | Standalone custom UI, category-driven ESP, event-assisted scanning, special NPC discovery, navigator, quick panel, restorable environment/movement settings. | Strong namespaced replacement guard and comprehensive unload. |
-| User upload `KissoESP.lua` v1.0.0 | Standalone ESP architecture, object tracking, filters, labels/boxes/highlights/tracers, per-instance removal, configuration. | Strong namespaced replacement guard and comprehensive unload. |
+| Reference script `KissoForest (1).lua` v1.2.0 | Category-driven ESP, event-assisted scanning, special NPC discovery, navigator, quick-panel behavior, restorable environment/movement settings. Its hand-built UI is legacy only. | Strong namespaced replacement guard and comprehensive unload. |
+| Reference script `KissoESP.lua` v1.0.0 | ESP architecture, object tracking, filters, labels/boxes/highlights/tracers, per-instance removal, and configuration. Its hand-built UI is legacy only. | Strong namespaced replacement guard and comprehensive unload. |
 
 Use the reference suited to the feature. The recent files are not interchangeable and should not be copied wholesale into unrelated modules.
 
@@ -65,9 +65,9 @@ Most files follow this order: header/version and service references; constants/s
 
 Common Rayfield components are CreateWindow, CreateTag, CreateTab, CreateSection, CreateDivider, CreateStat, CreateToggle, CreateButton, CreateSlider, CreateDropdown, CreateText, CreateConsole, and CreateGroup. Key casing varies between old files. Follow the target file's working style and the current Rayfield Gen2 API.
 
-KissoForest and KissoESP instead build standalone custom interfaces from Roblox instances and small helpers such as New, Corner, Stroke, and Tween. Their UI does not depend on an external UI library. They own distinct ScreenGui and world folders, hotkeys, settings controls, and unload buttons. Reuse this approach only when a standalone custom interface is appropriate.
+KissoForest and KissoESP contain hand-built interfaces made from Roblox instances and helpers such as New, Corner, Stroke, and Tween. Treat those interfaces as legacy examples only: they explain existing scripts, but must not be copied or extended for new UI. All new KissoHub UI must use Rayfield Gen2. Preserve an existing custom interface during unrelated maintenance, and migrate it only when explicitly requested. Their owned ScreenGui/world roots and cleanup behavior remain useful lifecycle references.
 
-Anime Monster Collector and core.lua demonstrate Gen2 bootstrap with a fallback; several other modules bootstrap Gen2 directly. This is executor-dependent, not a standard Roblox Studio setup.
+Anime Monster Collector and core.lua demonstrate the preferred Rayfield Gen2 bootstrap with a fallback; several other modules bootstrap Gen2 directly. Use the current Gen2 bootstrap pattern for new UI, and do not silently replace it with a custom interface or older UI API if it fails. This bootstrap is executor-dependent, not a standard Roblox Studio setup.
 
 ### State and toggles
 - anime_monster_collector.lua and karinderya.lua use local flags/values.
