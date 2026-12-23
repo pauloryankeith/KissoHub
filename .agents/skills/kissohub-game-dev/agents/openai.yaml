@@ -1,4 +1,4 @@
 interface:
   display_name: "KissoHub Game Dev"
   short_description: "Build and maintain KissoHub Roblox Lua modules"
-  default_prompt: "Use $kissohub-game-dev to inspect the relevant KissoHub game module, trace its existing patterns, and implement this change safely."
+  default_prompt: "Use $kissohub-game-dev to inspect the relevant KissoHub module, follow its established state/UI conventions, and verify single-instance replacement, cleanup, and loader integration where applicable."
