@@ -1,6 +1,10 @@
 # KissoHub Game Dev Agent Skill
 
-A portable Agent Skill for inspecting, maintaining, and extending the Roblox Lua/Luau modules and standalone tools in pauloryankeith/KissoHub.
+A portable Agent Skill for inspecting, maintaining, and extending the Roblox Lua/Luau modules and standalone tools in the KissoHub repository.
+
+## UI standard
+
+Rayfield Gen2 is mandatory for all new KissoHub scripts and modules. Existing interfaces are preserved during unrelated changes; migrate legacy interfaces only when explicitly requested.
 
 ## Project-local installation
 
