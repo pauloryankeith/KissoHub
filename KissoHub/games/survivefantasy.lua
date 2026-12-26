@@ -1,6 +1,6 @@
 --[[
 ═══════════════════════════════════════════════════════════════════
-  KissoForest  |  v2.2.0   (standalone, no external libraries)
+  KissoForest  |  v2.3.0   (standalone, no external libraries)
 
   • Every category has its OWN toggle, color, name filter and spawn alert.
   • Re-executing destroys the previous copy first (and restores Misc changes).
@@ -20,7 +20,7 @@
 -- ═══════════════════════════════════════════════════════════════
 local ENV          = (getgenv and getgenv()) or _G
 local INSTANCE_KEY = "__KISSO_FOREST_INSTANCE__"
-local VERSION      = "2.2.0"
+local VERSION      = "2.3.0"
 
 if type(ENV[INSTANCE_KEY]) == "table" and type(ENV[INSTANCE_KEY].Destroy) == "function" then
     pcall(ENV[INSTANCE_KEY].Destroy)
@@ -223,7 +223,9 @@ local Defaults = {
     -- farm
     AutoAttack = false, AutoChop = false, AutoDrops = false, AutoFood = false, AutoWood = false, AutoScrap = false, AutoGear = false, AutoChest = false, AutoM1 = false, IdleReturn = false, BasePriority = true, FogGuard = true, LowHPRetreat = false, RetreatHP = 50, ResumeHP = 80, FloatHeight = 40,
     AutoFeed = false, AutoBench = false, AutoDropFull = false, SilentAim = false,
-    DropNames = "", WeaponName = "", NoBaseCollect = false, BaseSkipRadius = 40, InstantOpen = false, RangedDistance = 30, FloatingUI = true, Blur = true, TeleportMode = false, DynamicCombat = false, SafeDistance = 14,
+    DropNames = "", WeaponName = "", NoBaseCollect = false, BaseSkipRadius = 40, InstantOpen = false, RangedDistance = 30, FloatingUI = true, Blur = true, AutoDrag = false, DragTo = "Base", DropHeight = 4, DragInterval = 0.8,
+    DragWood = true, DragScrap = true, DragFood = false, DragGear = false, DragOther = false,
+    AutoEat = false, EatBelow = 50, EatEvery = 45, AutoEmpress = false, AutoTransform = false, TeleportMode = false, DynamicCombat = false, SafeDistance = 14,
     FarmTeleport = true, FarmRange = 200, TweenSpeed = 40,
     SwingDelay = 0.6, BowCharge = 0.8,
     Categories = {},
@@ -273,6 +275,7 @@ cfg.AutoFeed, cfg.AutoBench, cfg.AutoDropFull, cfg.SilentAim = false, false, fal
 cfg.AutoWood, cfg.AutoScrap, cfg.AutoGear = false, false, false
 cfg.AutoChest, cfg.AutoM1 = false, false
 cfg.IdleReturn, cfg.LowHPRetreat = false, false
+cfg.AutoDrag, cfg.AutoEat, cfg.AutoEmpress, cfg.AutoTransform = false, false, false, false
 
 local Alive = true
 local Connections = {}
@@ -2317,7 +2320,7 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
 
     local function Farming()
         return cfg.AutoAttack or cfg.AutoChop or Collecting()
-            or cfg.AutoFeed or cfg.AutoBench or cfg.AutoDropFull or cfg.AutoChest
+            or cfg.AutoFeed or cfg.AutoBench or cfg.AutoDropFull or cfg.AutoChest or cfg.AutoDrag
     end
 
     -- platform + tween
@@ -2536,6 +2539,7 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
         if t:GetAttribute("BowWeapon") then return "Bow" end
         if t:GetAttribute("ForestAxe") then return "Axe" end
         if t:GetAttribute("Weapon") then return "Sword" end
+        if t:GetAttribute("WeaponId") and LocalPlayer:GetAttribute("FantasyClass") == "WinterEmpress" then return "Melee" end
         if t:GetAttribute("CombatWeapon") or Has(t.Name, { "axe", "sword", "dagger", "spear", "blade", "hammer" }) then
             return "Melee"
         end
@@ -2783,6 +2787,9 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
             else
                 Remote("BowAttack", "Cancel")
             end
+        elseif char:GetAttribute("WinterMode") and kind == "Melee" then
+            Remote("WinterEmpressAction", "Attack")
+            delay = math.min(delay, 0.3)
         elseif kind == "Sword" then
             Remote("SwordAttack", "Attack")
         else
@@ -2939,6 +2946,203 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
         return true
     end
 
+    -- ═══ drag to camp, auto eat, Winter Empress ═══
+    local DragJob
+    ;(function()
+        local dragRemote = ReplicatedStorage:FindFirstChild("ItemDragRemote")
+        local session, began = 1000000, {}   -- own numbering, apart from the game's
+        if dragRemote then
+            Connect(dragRemote.OnClientEvent, function(kind, id, model)
+                if kind == "Began" then began[id] = model
+                elseif kind == "Denied" or kind == "Ended" then began[id] = false end
+            end)
+        end
+
+        local KEYS = { AutoWood = "DragWood", AutoScrap = "DragScrap", AutoGear = "DragGear",
+                       AutoFood = "DragFood", AutoDrops = "DragOther" }
+
+        local function Destination()
+            if cfg.DragTo == "Campfire" then return CampfirePos() end
+            if cfg.DragTo == "Workbench" then return BenchPos() end
+            return Base()
+        end
+
+        local function DragList(dest)
+            local list = {}
+            for _, id in ipairs({ "LooseItems", "WoodDrops", "ScrapPiles", "WildCarrots" }) do
+                for _, inst in ipairs(ResolveEntities(CategoryById[id])) do
+                    if cfg[KEYS[Kind(inst, id)]] and inst:GetAttribute("InventoryItemId")
+                        and not inst:GetAttribute("Taken") and not inst:GetAttribute("HeldByUserId")
+                        and Flat(inst:GetPivot().Position, dest) > 10 then
+                        list[#list + 1] = inst
+                    end
+                end
+            end
+            return list
+        end
+
+        local function Carry(item, dest, hrp, hum)
+            session += 1
+            local id = session
+            dragRemote:FireServer("Begin", item, id, item:GetPivot().Position)
+            local started = os.clock()
+            while began[id] == nil and os.clock() - started < 1.5 do task.wait() end
+            local model = began[id]
+            if not model then
+                dragRemote:FireServer("End", id)
+                skip[item] = os.clock() + 30
+                return
+            end
+            local part = model:IsA("BasePart") and model or model.PrimaryPart
+            local holder = part and part:FindFirstChild("ItemDragPosition")
+            local sent = 0
+            local function place(point)
+                if holder and holder.Parent then holder.Position = point end
+                if os.clock() - sent >= 1 / 30 then
+                    sent = os.clock()
+                    dragRemote:FireServer("Move", point, id)
+                end
+            end
+
+            -- walk the item over, keeping it just in front of the character
+            local away = Vector3.new(hrp.Position.X - dest.X, 0, hrp.Position.Z - dest.Z)
+            away = away.Magnitude > 0.1 and away.Unit or Vector3.new(1, 0, 0)
+            local goal = Vector3.new(dest.X + away.X * 6, dest.Y + 4, dest.Z + away.Z * 6)
+            local ok = true
+            while (hrp.Position - goal).Magnitude > 0.5 do
+                local dt = RunService.Heartbeat:Wait()
+                if not Alive or not cfg.AutoDrag or traveling or began[id] == false or not hrp.Parent
+                    or hum.Health <= 0 or (cfg.LowHPRetreat and HPPercent(hum) < cfg.RetreatHP) then
+                    ok = false
+                    break
+                end
+                local step = goal - hrp.Position
+                local speed = math.min(cfg.TweenSpeed, 60)   -- faster than this drops the item
+                local pos = hrp.Position + step.Unit * math.min(speed * dt, step.Magnitude)
+                local look = Vector3.new(dest.X, pos.Y, dest.Z)
+                hrp.CFrame = (look - pos).Magnitude > 0.1 and CFrame.lookAt(pos, look) or CFrame.new(pos)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                PlacePlatform(hrp, hum)
+                place(pos - away * 4 + Vector3.new(0, 2, 0))
+            end
+            if ok then
+                local drop = dest + Vector3.new(0, cfg.DropHeight, 0)
+                local t = os.clock()
+                while os.clock() - t < 0.6 and began[id] ~= false do
+                    place(drop)
+                    task.wait()
+                end
+            end
+            dragRemote:FireServer("End", id)
+            began[id] = nil
+            skip[item] = os.clock() + 15
+            task.wait(cfg.DragInterval)
+        end
+
+        DragJob = function(hrp, char, probe)
+            local dest = dragRemote and Destination()
+            if not dest then return false end
+            local item, d = Nearest(DragList(dest), hrp.Position, 12)
+            if probe then return item and d end
+            if not item or not Approach(item, hrp, char, 8) then return false end
+            Carry(item, dest, hrp, char:FindFirstChildOfClass("Humanoid"))
+            return true
+        end
+
+        -- auto eat: hold a food tool and use it, then take the old tool back
+        local function IsFood(tool)
+            local id = tool:GetAttribute("InventoryItemId") or tool:GetAttribute("WeaponId") or tool.Name
+            local def = definitions and definitions[id]
+            if def then return type(def.Food) == "number" end
+            return Has(tool.Name, FOOD)
+        end
+
+        local lastEat = -100
+        task.spawn(function()
+            while Alive do
+                task.wait(1)
+                local _, char = GetHRP()
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if cfg.AutoEat and hum and hum.Health > 0 then
+                    local hunger = LocalPlayer:GetAttribute("Hunger") or char:GetAttribute("Hunger")
+                    local due
+                    if type(hunger) == "number" then
+                        due = hunger < cfg.EatBelow and os.clock() - lastEat > 3
+                    else
+                        due = os.clock() - lastEat > cfg.EatEvery
+                    end
+                    if due then
+                        local held = char:FindFirstChildOfClass("Tool")
+                        local food = Equip(char, IsFood)
+                        if food then
+                            lastEat = os.clock()
+                            task.wait(0.25)
+                            food:Activate()
+                            task.wait(1.5)
+                            if held and held ~= food and held.Parent then hum:EquipTool(held) end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- Winter Empress: transform, gate while transformed, glacier throw otherwise
+        local empress = Config("WinterEmpress")
+        local mana = Config("ManaConfig")
+        local function Ready(skill)
+            local ok, ready = pcall(function()
+                return (LocalPlayer:GetAttribute(empress[skill].Attr) or 0) <= Workspace:GetServerTimeNow()
+            end)
+            return ok and ready
+        end
+        local function Affords(key)
+            local cost = mana.Costs and mana.Costs[key] or 0
+            return (LocalPlayer:GetAttribute("Mana") or cost) >= cost
+        end
+
+        task.spawn(function()
+            while Alive do
+                task.wait(0.3)
+                local hrp, char = GetHRP()
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if cfg.AutoEmpress and hum and hum.Health > 0 and LocalPlayer:GetAttribute("FantasyClass") == "WinterEmpress" then
+                    local target, best = nil, 60
+                    for _, m in ipairs(Mobs()) do
+                        local part = m:FindFirstChild("HumanoidRootPart") or GetPart(m)
+                        if part and (part.Position - hrp.Position).Magnitude < best then
+                            target, best = part, (part.Position - hrp.Position).Magnitude
+                        end
+                    end
+                    if target then
+                        local function origin() return (char:FindFirstChild("Head") or hrp).Position end
+                        local inMode = char:GetAttribute("WinterMode") == true
+                        if cfg.AutoTransform and not inMode and Ready("Mode") then
+                            Remote("WinterEmpressAction", "Mode")
+                            task.wait(1.5)
+                        elseif inMode and Ready("Gate") and Affords("FrostGate") then
+                            Remote("WinterEmpressAction", "Gate", origin(), AimDirection(target, origin()))
+                            task.wait(1)
+                        elseif not inMode and Ready("Throw") and Affords("GlacierThrow") and char:GetAttribute("WinterRelics") then
+                            local throw = empress.Throw
+                            Remote("WinterEmpressAction", "ThrowStart")
+                            task.wait((tonumber(throw.ReadyAt) or 0.6) + (tonumber(throw.ChargeTime) or 1))
+                            if Alive and target.Parent and hrp.Parent then
+                                Remote("WinterEmpressAction", "ThrowRelease", origin(), AimDirection(target, origin()), true)
+                                task.wait(math.max((tonumber(throw.Leave) or 0.3) - 0.06, 0))
+                                if target.Parent then
+                                    Remote("WinterEmpressAction", "ThrowAim", origin(), AimDirection(target, origin()), true)
+                                end
+                                task.wait(1)
+                            else
+                                Remote("WinterEmpressAction", "ThrowCancel")
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end)()
+
     local function Step()
         local hrp, char = GetHRP()
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2956,6 +3160,7 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
             end
         end
         job(cfg.AutoAttack, Attack)
+        job(cfg.AutoDrag, DragJob)
         job(cfg.AutoChest, Chest)
         job(Collecting(), Pickup)
         job(cfg.AutoChop, Chop)
@@ -3090,6 +3295,9 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
             T:TextBox(text, hint, function() return cfg[key] end, function(v) cfg[key] = v; Changed() end)
         end
         function P.Button(text, fn) T:Button(text, fn) end
+        function P.Choice(text, options, key)
+            T:Dropdown(text, options, function() return cfg[key] end, function(v) cfg[key] = v; Changed() end)
+        end
         return P
     end
 
@@ -3106,6 +3314,9 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
     C.Section("Movement")
     C.Bind("Dynamic combat", "Strafes and backs away from crowds", "DynamicCombat")
     C.Slide("Keep away from mobs", 6, 30, 1, " studs", "SafeDistance")
+    C.Section("Winter Empress class")
+    C.Bind("Auto Empress skills", "Glacier throw, or Frost Gate when transformed", "AutoEmpress")
+    C.Bind("Auto transform", "Uses the mode skill when ready", "AutoTransform")
     C.Section("Survival")
     C.Bind("Retreat on low HP", "Floats above camp until recovered", "LowHPRetreat")
     C.Slide("Retreat below HP", 10, 90, 5, "%", "RetreatHP")
@@ -3123,6 +3334,10 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
     G.Bind("Equipment", "Weapons, tools and armor", "AutoGear")
     G.Bind("Food", "Carrots, berries, meat", "AutoFood")
     G.Bind("Other items", "Everything else", "AutoDrops")
+    G.Section("Eating")
+    G.Bind("Auto eat", "Uses food from your hotbar or backpack", "AutoEat")
+    G.Slide("Eat when hunger below", 10, 95, 5, "", "EatBelow")
+    G.Slide("Or every (no hunger value)", 10, 180, 5, " s", "EatEvery")
     G.Section("Exclusions")
     G.Bind("No base collect", "Ignore items near camp", "NoBaseCollect")
     G.Slide("No-collect radius", 10, 150, 5, " studs", "BaseSkipRadius")
@@ -3132,6 +3347,16 @@ TabUtility:Button("Unload", function() if ENV[INSTANCE_KEY] then ENV[INSTANCE_KE
     M.Button("Teleport to base", GoBase)
     M.Button("Feed campfire", function() Trip(function() Feed("Campfire", true) end) end)
     M.Button("Add to workbench", function() Trip(function() Feed("Shredder", true) end) end)
+    M.Section("Drag items to camp")
+    M.Bind("Auto drag", "Carries selected items one at a time", "AutoDrag")
+    M.Choice("Drop at", { "Base", "Campfire", "Workbench" }, "DragTo")
+    M.Bind("Drag wood", "Wood and logs", "DragWood")
+    M.Bind("Drag scrap", "Scrap piles and items", "DragScrap")
+    M.Bind("Drag food", "Carrots, berries, meat", "DragFood")
+    M.Bind("Drag equipment", "Weapons and armor", "DragGear")
+    M.Bind("Drag other", "Everything else", "DragOther")
+    M.Slide("Drop height", 1, 20, 1, " studs", "DropHeight")
+    M.Slide("Drop interval", 0.2, 5, 0.1, " s", "DragInterval")
     M.Section("When the bag is full")
     M.Bind("Feed campfire", "Feeds everything it accepts", "AutoFeed")
     M.Bind("Add to workbench", "Deposits at the shredder", "AutoBench")
